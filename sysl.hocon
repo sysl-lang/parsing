@@ -13,7 +13,7 @@
 // This is the block a *consumer* writes to reach this package:
 //
 //     dependencies {
-//       parsing { git = "github.com/sysl-lang/parsing", version = "0.14.1" }
+//       parsing { git = "github.com/sysl-lang/parsing", version = "0.15.0" }
 //     }
 //
 // The coordinate names the package, `parsing`; the module a program imports is `sh.sysl.parsing`.
@@ -23,7 +23,7 @@
 
 package {
   name    = "parsing"
-  version = "0.14.2"
+  version = "0.15.0"
 
   // **The oldest compiler this builds with, and it is a released one.** Three of 0.0.76's changes
   // are written into these files rather than merely available to them: a `match` standing as an
@@ -35,8 +35,14 @@ package {
   // **This package is what raised all three.** Writing it is what found them, which is the argument
   // for a package existing at all: the toolkit is the first thing in the org that reads text for a
   // living, so it is the first thing to notice what reading text is awkward to write.
-  sysl = "0.9.8"
+  sysl = "0.14.3"
 }
+
+// **0.15.0 -- NAMES WITH KINDS, AND REPORTS OVER SEVERAL SOURCES.** `ScopedKinds[K]` binds each name
+// to a kind and answers the innermost binding's (a C parser asks whether `T` is a typedef name here).
+// `SourceSet` lays several `Source`s in one offset space and `Report.render_in` quotes each diagnostic
+// from its own file, the limit counting the whole report. The floor is 0.14.3, the compiler it was
+// tested with. **Additive; no API change to existing names.**
 
 // **0.14.2 -- WRITES TO A BUFFER'S ELEMENTS GO THROUGH `view_mut()`.** From sysl 0.10.0 a `Buf`'s
 // `view()` answers a read-only `[]const T`, so `Diagnostics.render`'s sort of its position table takes
