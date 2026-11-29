@@ -19,19 +19,22 @@ are the same in all of them.
 ```
 sh/sysl/parsing/
     source.sysl         spans, positions, and the input with its line-start table
+    sources.sysl        several inputs in one offset space, each diagnostic quoted from its own
     scan.sysl           the byte and character cursor
     classes.sysl        the byte tests, as predicates and as 256-bit sets
     literal.sysl        numbers, quoted text, escapes
     layout.sysl         indentation as structure, brackets included
     markers.sysl        which open construct an end marker may close
     tokens.sysl         a value with its span, and a cursor over a lexed token list
-    scope.sysl          the names a parser has to know are in scope while it is parsing
+    scope.sysl          the names a parser has to know are in scope while it is parsing, and their kinds
     pratt.sysl          expressions, by binding power
     diag.sysl           diagnostics, carets, and a report that truncates
     literate.sysl       a Markdown document whose indented blocks are the program
     tests.sysl          what all of it claims, run by `sysl test .`
     tests_json.sysl     a whole JSON reader, as the proof a consumer can be written
     tests_literate.sysl the literate rules, one test each
+    tests_kinds.sysl    kinded scopes, the C typedef case among them
+    tests_sources.sysl  reports over several inputs
 sysl.hocon              who this package is, and what it needs of the machine
 ```
 
@@ -126,6 +129,28 @@ Text read with a margin stripped from every line — a literate document's code 
 `/// ` — is reported where the reader sees it with `d.render(src, col_shift)` (and
 `report.render(src, col_shift)`): the column on the `-->` line moves by that many, and the quoted line
 and caret stay the text that was read.
+
+A program read from several files — `#include`, imported modules — puts them in one `SourceSet`, which
+gives each the next range of a shared offset space, so a span stays two integers and still says which
+file it is in:
+
+```sysl
+var set = source_set()
+val main = set.add(source_of("main.c", main_text))
+val defs = set.add(source_of("defs.h", defs_text))
+
+r.add(error(set.span_in(defs, local_span), "unknown type name"))
+
+print(r.render_in(set))
+```
+
+`set.span_in(i, s)` moves a span a scanner measured inside file `i` into the shared space;
+`set.index_of(offset)`, `set.locate(offset)` and `set.where(offset)` (`defs.h:3:7`) read one back.
+Each file holds one more offset than it has bytes, so the place just past its last byte is still its
+own. `report.render_in(set)` quotes every diagnostic from its own file under that file's name, in
+offset order — the files in the order they were added — and **the limit counts the whole report**:
+five shown is five in all, not five per file. A span that runs on into the next file is drawn in
+the file it starts in, its caret stopping at that file's end.
 
 Nothing here is coloured. ANSI belongs to the program that knows whether its output is a terminal.
 
@@ -263,6 +288,33 @@ decide, by name.
 val doc = source_of("halving.lsysl", text)
 val program = tangle_literate(doc)?     // a Source of the same name, prose blanked
 ```
+
+## Names whose kind decides the parse
+
+`ScopedNames` answers whether a word is one a region in scope introduced — a type parameter, a loop
+label. `ScopedKinds[K]` keeps a kind beside each name and answers the kind of the **innermost**
+binding, which is what C's typedef names need: in `typedef int T; void f(void) { int T; T * x; }`
+the `T * x` inside `f` is a multiplication, because the local `int T` hides the typedef.
+
+```sysl
+enum Name
+    TypeName
+    Ordinary
+
+var names = scoped_kinds[Name]()
+
+names.declare("T", TypeName)        // file scope
+names.open()                        // void f(void) {
+names.declare("T", Ordinary)        // int T;
+names.lookup("T")                   // Some(Ordinary): T * x multiplies
+names.close()                       // }
+names.lookup("T")                   // Some(TypeName) again
+```
+
+An inner region's binding shadows an outer one and closing the region brings the outer one back.
+Declaring a name **the same region already binds** replaces its kind and answers the kind it had
+(`None` for a name new to the region), so a grammar that forbids the redeclaration reports it and
+one that allows it ignores the answer. `has`, `len`, `depth` and `clear` are `ScopedNames`'s.
 
 ## What is deliberately not here
 

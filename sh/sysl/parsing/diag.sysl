@@ -408,27 +408,56 @@ struct Report
     // `col_shift` reaches every diagnostic's `-->` line, as `Diagnostic.render` describes.
     render(self, src: Source, col_shift: usize = 0) -> string
         var b = str_builder()
-        var order: Buf[Placed] = buf()
-
-        for i in 0..<self.items.len()
-            order.push(Placed(self.items[i].span.start, i))
-
-        val xs = order.view_mut()
-
-        sort_by(xs, (p, q) -> p.start < q.start || (p.start == q.start && p.index < q.index))
-
-        val shown = if self.limit == 0 || self.limit > xs.len then xs.len else self.limit
+        val xs = self.placed()
+        val shown = self.shown(xs.len())
 
         for i in 0..<shown
             if i > 0 then b.push("\n")
 
             b.push(self.items[xs[i].index].render(src, col_shift))
 
-        if shown < xs.len then
-            b.push(s"\nshowing the first ${shown} of ${xs.len}\n")
+        if shown < xs.len() then
+            b.push(s"\nshowing the first ${shown} of ${xs.len()}\n")
 
         b.finish()
     end render
+
+    // The same, for a program read from several inputs: every diagnostic quoted from its own input,
+    // under that input's name and line:col, as `SourceSet.render_one` draws it.
+    //
+    // **The order is the shared offset space's**, so the inputs come in the order they were added and
+    // each one's diagnostics in the order of their places -- and **the limit is the whole report's**:
+    // five shown means five in all, not five per file, because the reader's attention is spent per
+    // report and a program of forty headers would otherwise print two hundred.
+    render_in(self, set: SourceSet) -> string
+        var b = str_builder()
+        val xs = self.placed()
+        val shown = self.shown(xs.len())
+
+        for i in 0..<shown
+            if i > 0 then b.push("\n")
+
+            b.push(set.render_one(self.items[xs[i].index]))
+
+        if shown < xs.len() then
+            b.push(s"\nshowing the first ${shown} of ${xs.len()}\n")
+
+        b.finish()
+    end render_in
+
+    // The positions of every diagnostic, sorted, which both renderings read.
+    private placed(self) -> Buf[Placed]
+        var order: Buf[Placed] = buf()
+
+        for i in 0..<self.items.len()
+            order.push(Placed(self.items[i].span.start, i))
+
+        sort_by(order.view_mut(), (p, q) -> p.start < q.start || (p.start == q.start && p.index < q.index))
+        order
+    end placed
+
+    // How many of `n` are printed under the limit.
+    private shown(self, n: usize) -> usize = if self.limit == 0 || self.limit > n then n else self.limit
 end Report
 
 // An empty report that will print five.

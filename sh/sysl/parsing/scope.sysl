@@ -89,3 +89,105 @@ end ScopedNames
 
 // An empty one, which is what a parser starts with.
 scoped_names() -> ScopedNames = ScopedNames(buf(), buf())
+
+// The same stack of regions, with a kind beside every name: the answer to "what is the innermost
+// binding of this word" rather than to "is this word bound at all".
+//
+// **The case it exists for is a grammar where a name's kind decides the parse and an inner region
+// may rebind it as something else.** C is the standard one: after `typedef int T;` the statement
+// `T * x;` declares a pointer, but inside `void f(void) { int T; T * x; }` the inner `int T` makes
+// `T` an ordinary identifier again and the same statement is a multiplication. A set of names cannot
+// say that -- `T` is present in both places -- and the kind of the innermost binding can.
+//
+// `K` is whatever the grammar distinguishes: a two-variant enum (a type name, an ordinary name) for
+// C, a richer one for a grammar with more namespaces. This is still not a symbol table, for the
+// reasons `ScopedNames` gives; it holds a spelling and the one fact the parser needs about it.
+//
+// **It is a separate type from `ScopedNames` rather than `ScopedNames` made generic** because the
+// presence-only operations -- `add(name)`, `open_with(names)` -- record a name with nothing beside
+// it, and a generic type has no `K` to put there. Making every entry an `Option[K]` would give
+// `lookup` a third answer, "bound with no kind", that no grammar asked for.
+struct ScopedKinds[K]
+    names: Buf[string]
+    kinds: Buf[K]
+    marks: Buf[usize]
+
+    // The region being entered, remembered as where its names start.
+    open(*self)
+        self.marks.push(self.names.len())
+
+    // A name bound in the region currently open, with its kind.
+    //
+    // **A name the same region already binds has its kind replaced, and the answer is the kind it
+    // had**; a name new to the region answers `None`. Replacing rather than stacking keeps one entry
+    // per name per region, so `len` counts bindings, and handing back the old kind leaves the policy
+    // to the grammar: C refuses `typedef int T; int T;` in one scope, and a grammar that allows a
+    // rebinding just ignores the answer. A binding of the same name in an *enclosing* region is not
+    // touched -- that one is shadowed, and comes back when this region closes.
+    //
+    // As with `ScopedNames.add`, nothing checks that a region is open: names declared before any
+    // `open` belong to the outermost region, the file.
+    declare(*self, name: string, kind: K) -> Option[K]
+        val floor = self.region_start()
+        var i = self.names.len()
+
+        while i > floor
+            i -= 1
+
+            if self.names[i] == name then
+                val was = self.kinds[i]
+
+                self.kinds[i] = kind
+                return Some(was)
+
+        self.names.push(name)
+        self.kinds.push(kind)
+        None
+    end declare
+
+    // The kind of the innermost binding of a name, or `None` where no region binds it.
+    //
+    // **Backwards, so an inner region's binding hides an outer one's** -- the walk `ScopedNames.has`
+    // makes, and here the direction is the answer rather than a detail.
+    lookup(self, name: string) -> Option[K]
+        var i = self.names.len()
+
+        loop
+            if i == 0 then return None
+
+            i -= 1
+
+            if self.names[i] == name then return Some(self.kinds[i])
+    end lookup
+
+    // Whether any region binds this name, whatever its kind.
+    has(self, name: string) -> bool = self.lookup(name).is_some()
+
+    // The region being left, and every binding it made -- which brings back whatever they shadowed.
+    close(*self)
+        self.marks.pop() match
+            Some(mark) ->
+                self.names.truncate(mark)
+                self.kinds.truncate(mark)
+            None -> ()
+
+    // How many bindings are in scope, counting a shadowed one and the one shadowing it.
+    len(self) -> usize = self.names.len()
+
+    // How many regions are open.
+    depth(self) -> usize = self.marks.len()
+
+    // Everything forgotten, for the next parse.
+    clear(*self)
+        self.names.clear()
+        self.kinds.clear()
+        self.marks.clear()
+
+    // Where the innermost open region's bindings start: the last mark, or the bottom when none is
+    // open and the bindings are the file's.
+    private region_start(self) -> usize =
+        if self.marks.is_empty() then 0 else self.marks[self.marks.len() - 1]
+end ScopedKinds
+
+// An empty one, with its kind named at the call (`scoped_kinds[Kind]()`) or by what receives it.
+scoped_kinds[K]() -> ScopedKinds[K] = ScopedKinds(buf(), buf(), buf())

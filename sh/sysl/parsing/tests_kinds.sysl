@@ -1,0 +1,156 @@
+module sh.sysl.parsing
+@tests
+
+// What `ScopedKinds` claims, run by `sysl test .`.
+
+// The two namespaces of C that decide a parse: a typedef name and an ordinary identifier.
+enum CName
+    CTypedef
+    CObject
+
+// A kind or its absence, spelled so an assertion can name it.
+private kind_name(k: Option[CName]) -> string =
+    k match
+        Some(CTypedef) -> "typedef"
+        Some(CObject) -> "object"
+        None -> "none"
+
+// The innermost binding of a name.
+private kind_of(scope: ScopedKinds[CName], name: string) -> string = kind_name(scope.lookup(name))
+
+// What a C parser decides about a statement opening `T * x;`: a declaration when `T` is a typedef
+// name at that point, and a multiplication otherwise.
+private c_statement(scope: ScopedKinds[CName], first: string) -> string =
+    if kind_of(scope, first) == "typedef" then "declaration" else "multiplication"
+
+@test
+an_inner_binding_hides_the_outer_kind_until_its_region_closes()
+    var scope = scoped_kinds[CName]()
+
+    scope.open()
+    assert_eq(kind_name(scope.declare("T", CTypedef)), "none")
+    assert_eq(kind_of(scope, "T"), "typedef")
+
+    scope.open()
+    assert_eq(kind_name(scope.declare("T", CObject)), "none", "a binding in an enclosing region is not this region's")
+    assert_eq(kind_of(scope, "T"), "object")
+    assert_eq(scope.len(), 2)
+
+    // Three deep, rebound again: each close brings back exactly the one below.
+    scope.open()
+    assert_eq(kind_name(scope.declare("T", CTypedef)), "none")
+    assert_eq(kind_of(scope, "T"), "typedef")
+
+    scope.close()
+    assert_eq(kind_of(scope, "T"), "object")
+
+    scope.close()
+    assert_eq(kind_of(scope, "T"), "typedef")
+    assert_eq(scope.len(), 1)
+
+    scope.close()
+    assert_eq(kind_of(scope, "T"), "none")
+    assert_eq(scope.len(), 0)
+    assert_eq(scope.depth(), 0)
+end an_inner_binding_hides_the_outer_kind_until_its_region_closes
+
+// `typedef int T; void f(void) { int T; T * x; } T * y;` -- the reason the type exists.
+@test
+a_c_typedef_shadowed_by_a_local_makes_the_same_statement_a_multiplication()
+    var scope = scoped_kinds[CName]()
+
+    // File scope: names before any region opens are the file's.
+    scope.declare("T", CTypedef)
+    assert_eq(c_statement(scope, "T"), "declaration")
+
+    // `void f(void) {` opens the body, `int T;` rebinds the word as an ordinary identifier.
+    scope.open()
+    assert_eq(c_statement(scope, "T"), "declaration", "before the local, the typedef is still seen")
+    scope.declare("T", CObject)
+    assert_eq(c_statement(scope, "T"), "multiplication")
+    scope.declare("x", CObject)
+
+    // `}` -- and `T * y;` at file scope is a declaration again.
+    scope.close()
+    assert_eq(c_statement(scope, "T"), "declaration")
+    assert_eq(kind_of(scope, "x"), "none")
+end a_c_typedef_shadowed_by_a_local_makes_the_same_statement_a_multiplication
+
+@test
+redeclaring_a_name_in_its_own_region_replaces_the_kind_and_answers_the_old_one()
+    var scope = scoped_kinds[CName]()
+
+    scope.open()
+    scope.declare("a", CObject)
+    scope.declare("T", CTypedef)
+
+    assert_eq(kind_name(scope.declare("T", CObject)), "typedef", "the answer is the kind it had")
+    assert_eq(kind_of(scope, "T"), "object")
+    assert_eq(scope.len(), 2, "one binding per name per region")
+
+    // The same kind again is still a redeclaration, and still answers.
+    assert_eq(kind_name(scope.declare("T", CObject)), "object")
+    assert_eq(scope.len(), 2)
+
+    // Closing the region takes the replaced binding with it, not just the newest kind.
+    scope.close()
+    assert_eq(kind_of(scope, "T"), "none")
+    assert_eq(scope.len(), 0)
+end redeclaring_a_name_in_its_own_region_replaces_the_kind_and_answers_the_old_one
+
+@test
+a_redeclaration_inside_leaves_the_enclosing_binding_to_come_back()
+    var scope = scoped_kinds[CName]()
+
+    scope.declare("T", CTypedef)
+    scope.open()
+    scope.declare("T", CObject)
+
+    // A second declaration in the inner region replaces the inner one only.
+    assert_eq(kind_name(scope.declare("T", CTypedef)), "object")
+
+    scope.close()
+    assert_eq(kind_of(scope, "T"), "typedef")
+    assert_eq(scope.len(), 1)
+end a_redeclaration_inside_leaves_the_enclosing_binding_to_come_back
+
+@test
+an_absent_name_has_no_kind()
+    var scope: ScopedKinds[CName] = scoped_kinds()
+
+    assert_eq(kind_of(scope, "T"), "none", "an empty stack")
+    assert(!scope.has("T"))
+
+    scope.open()
+    scope.declare("U", CObject)
+
+    assert_eq(kind_of(scope, "T"), "none", "another name is bound")
+    assert_eq(kind_of(scope, "UU"), "none", "a longer spelling is a different name")
+    assert_eq(kind_of(scope, ""), "none")
+    assert(scope.has("U"))
+
+    // A name read out of a longer string is the same name as a literal.
+    assert_eq(kind_of(scope, "UV"[0..<1]), "object")
+end an_absent_name_has_no_kind
+
+@test
+a_kinded_scope_left_unclosed_is_cleared_and_extra_closes_do_nothing()
+    var scope = scoped_kinds[CName]()
+
+    scope.close()
+    assert_eq(scope.depth(), 0)
+
+    scope.open()
+    scope.declare("T", CTypedef)
+    scope.open()
+    scope.clear()
+
+    assert_eq(kind_of(scope, "T"), "none")
+    assert_eq(scope.len(), 0)
+    assert_eq(scope.depth(), 0)
+
+    // After a clear, a declaration is the file's again and not a stale region's.
+    scope.declare("T", CObject)
+    scope.close()
+    assert_eq(kind_of(scope, "T"), "object")
+end a_kinded_scope_left_unclosed_is_cleared_and_extra_closes_do_nothing

@@ -1,0 +1,232 @@
+module sh.sysl.parsing
+@tests
+
+// What `SourceSet` and `Report.render_in` claim, run by `sysl test .`.
+
+@test
+each_input_gets_the_next_range_with_its_end_offset_its_own()
+    var set = source_set()
+
+    assert_eq(set.add(source_of("a.c", "ab\ncd")), 0)
+    assert_eq(set.add(source_of("b.h", "xyz")), 1)
+    assert_eq(set.len(), 2)
+    assert_eq(set.base(0), 0)
+    assert_eq(set.base(1), 6, "five bytes and the end offset")
+
+    assert_eq(set.index_of(0).unwrap(), 0)
+    assert_eq(set.index_of(4).unwrap(), 0)
+    assert_eq(set.index_of(5).unwrap(), 0, "one past the last byte is still the first file's")
+    assert_eq(set.index_of(6).unwrap(), 1, "and the next offset is the second file's first")
+    assert_eq(set.index_of(8).unwrap(), 1)
+
+    assert_eq(set.locate(0).unwrap(), Loc(1, 1))
+    assert_eq(set.locate(3).unwrap(), Loc(2, 1))
+    assert_eq(set.locate(5).unwrap(), Loc(2, 3))
+    assert_eq(set.locate(6).unwrap(), Loc(1, 1))
+    assert_eq(set.where(8), "b.h:1:3")
+    assert_eq(set.where(5), "a.c:2:3")
+
+    // Past the end of everything is the end of the last input.
+    assert_eq(set.index_of(100).unwrap(), 1)
+    assert_eq(set.where(100), "b.h:1:4")
+
+    assert_eq(set.span_in(1, Span(1, 2)), Span(7, 8))
+    assert_eq(set.at(1).name, "b.h")
+end each_input_gets_the_next_range_with_its_end_offset_its_own
+
+@test
+an_empty_input_still_occupies_one_offset()
+    var set = source_set()
+
+    set.add(source_of("a", "x"))
+    set.add(source_of("e", ""))
+    set.add(source_of("c", "y"))
+
+    assert_eq(set.base(1), 2)
+    assert_eq(set.base(2), 3)
+    assert_eq(set.index_of(1).unwrap(), 0)
+    assert_eq(set.index_of(2).unwrap(), 1)
+    assert_eq(set.index_of(3).unwrap(), 2)
+    assert_eq(set.where(2), "e:1:1")
+
+    var r = full_report()
+
+    r.add(error(point(2), "empty"))
+    same(r.render_in(set),
+        "error: empty\n" +
+        " --> e:1:1\n" +
+        "  |\n" +
+        "1 | \n" +
+        "  | ^\n",
+        "an empty file is quoted as its one empty line")
+end an_empty_input_still_occupies_one_offset
+
+@test
+a_report_over_two_files_quotes_each_from_its_own_in_offset_order()
+    var set = source_set()
+
+    set.add(source_of("a.c", "int x;\nint y;\n"))
+    set.add(source_of("b.h", "typedef T;\n"))
+
+    var r = full_report()
+
+    r.add(error(set.span_in(1, Span(8, 9)), "no type").with_note("a typedef names a type"))
+    r.add(warning(Span(11, 12), "unused y").with_label("here"))
+    r.add(error(Span(4, 5), "first"))
+
+    same(r.render_in(set),
+        "error: first\n" +
+        " --> a.c:1:5\n" +
+        "  |\n" +
+        "1 | int x;\n" +
+        "  |     ^\n" +
+        "\n" +
+        "warning: unused y\n" +
+        " --> a.c:2:5\n" +
+        "  |\n" +
+        "2 | int y;\n" +
+        "  |     ^ here\n" +
+        "\n" +
+        "error: no type\n" +
+        " --> b.h:1:9\n" +
+        "  |\n" +
+        "1 | typedef T;\n" +
+        "  |         ^\n" +
+        "  |\n" +
+        "  = note: a typedef names a type\n",
+        "sorted across files, each under its own name")
+
+    // Rendering is a reading: the items stay in the order they were added.
+    assert_eq(r.at(0).message, "no type")
+end a_report_over_two_files_quotes_each_from_its_own_in_offset_order
+
+// Two in each file and a limit of three: a per-file limit would print all four and no count.
+@test
+the_limit_is_the_whole_reports_not_each_files()
+    var set = source_set()
+
+    set.add(source_of("a.c", "a b"))
+    set.add(source_of("b.h", "c d"))
+
+    var r = report()
+
+    r.limit = 3
+    r.add(error(set.span_in(1, Span(2, 3)), "b2"))
+    r.add(error(Span(0, 1), "a1"))
+    r.add(error(set.span_in(1, Span(0, 1)), "b1"))
+    r.add(error(Span(2, 3), "a2"))
+
+    same(r.render_in(set),
+        "error: a1\n" +
+        " --> a.c:1:1\n" +
+        "  |\n" +
+        "1 | a b\n" +
+        "  | ^\n" +
+        "\n" +
+        "error: a2\n" +
+        " --> a.c:1:3\n" +
+        "  |\n" +
+        "1 | a b\n" +
+        "  |   ^\n" +
+        "\n" +
+        "error: b1\n" +
+        " --> b.h:1:1\n" +
+        "  |\n" +
+        "1 | c d\n" +
+        "  | ^\n" +
+        "\n" +
+        "showing the first 3 of 4\n",
+        "three in all, counted across both files")
+end the_limit_is_the_whole_reports_not_each_files
+
+@test
+a_diagnostic_at_a_files_end_offset_is_quoted_from_that_file()
+    var set = source_set()
+
+    set.add(source_of("a.c", "ab\ncd"))
+    set.add(source_of("b.h", "xyz"))
+
+    var r = full_report()
+
+    r.add(error(point(6), "start"))
+    r.add(error(point(5), "eof"))
+
+    same(r.render_in(set),
+        "error: eof\n" +
+        " --> a.c:2:3\n" +
+        "  |\n" +
+        "2 | cd\n" +
+        "  |   ^\n" +
+        "\n" +
+        "error: start\n" +
+        " --> b.h:1:1\n" +
+        "  |\n" +
+        "1 | xyz\n" +
+        "  | ^\n",
+        "the end of one file and the start of the next are two places")
+end a_diagnostic_at_a_files_end_offset_is_quoted_from_that_file
+
+// A span assembled out of nodes from two files is drawn in the one it starts in, stopping at its end.
+@test
+a_span_crossing_into_the_next_file_stops_at_the_end_of_its_own()
+    var set = source_set()
+
+    set.add(source_of("a", "abc"))
+    set.add(source_of("b", "de"))
+
+    same(set.render_one(error(Span(1, 6), "crosses")),
+        "error: crosses\n" +
+        " --> a:1:2\n" +
+        "  |\n" +
+        "1 | abc\n" +
+        "  |  ^^\n",
+        "a crossing span")
+
+    same(set.render_one(error(Span(3, 5), "from the end")),
+        "error: from the end\n" +
+        " --> a:1:4\n" +
+        "  |\n" +
+        "1 | abc\n" +
+        "  |    ^\n",
+        "a crossing span that starts at the end offset")
+
+    // Backwards across the boundary is an empty span at its start, as within one file.
+    same(set.render_one(error(Span(5, 1), "backwards")),
+        "error: backwards\n" +
+        " --> b:1:2\n" +
+        "  |\n" +
+        "1 | de\n" +
+        "  |  ^\n",
+        "a span ending before it begins")
+
+    // Past the end of the last input is the end of the last input.
+    same(set.render_one(error(Span(100, 101), "past")),
+        "error: past\n" +
+        " --> b:1:3\n" +
+        "  |\n" +
+        "1 | de\n" +
+        "  |   ^\n",
+        "a span past everything")
+end a_span_crossing_into_the_next_file_stops_at_the_end_of_its_own
+
+@test
+a_set_with_no_inputs_places_nothing_and_still_draws_the_message()
+    val set = source_set()
+
+    assert(set.index_of(0).is_none())
+    assert(set.locate(0).is_none())
+    assert_eq(set.where(0), "?")
+
+    var r = full_report()
+
+    same(r.render_in(set), "", "an empty report")
+
+    r.add(error(Span(3, 4), "lost"))
+    same(r.render_in(set),
+        "error: lost\n" +
+        " --> ?:1:1\n" +
+        "  |\n" +
+        "1 | \n" +
+        "  | ^\n",
+        "no inputs")
+end a_set_with_no_inputs_places_nothing_and_still_draws_the_message

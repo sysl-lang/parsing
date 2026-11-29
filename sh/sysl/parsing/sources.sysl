@@ -1,0 +1,101 @@
+module sh.sysl.parsing
+
+import sysl.buf.{Buf, buf}
+import sysl.slices.binary_search
+
+// Several inputs in one space of offsets, for a language whose program is more than one file.
+//
+// **A span names no input** -- it is two offsets, which is what makes it cheap -- so a front end that
+// reads `#include`d files, or a module and the modules it imports, either carries a file index on
+// every span or gives every file its own range of one shared offset space. The second keeps every
+// node of every tree at two integers and keeps `Span.to` meaningful across a whole program, and this
+// is that space: each input added gets the next range, and an offset answers which input it is in and
+// where in that input it is.
+//
+// **Each input occupies one more offset than it has bytes.** Input `i` holds `base(i)` up to and
+// including `base(i) + len`, so the offset one past its last byte -- where a diagnostic about a file
+// that ended too soon points -- is still that file's, and the next input starts one further on. The
+// end of one file is never the start of the next.
+//
+// A scanner reads each input on its own, measuring from zero as it always does, and `span_in` moves
+// what it produced into the shared space.
+struct SourceSet
+    sources: Buf[Source]
+    bases: Buf[usize]
+    next: usize
+
+    // An input given the next range; the answer is its index.
+    add(*self, src: Source) -> usize
+        self.sources.push(src)
+        self.bases.push(self.next)
+        self.next += src.bytes.len + 1
+        self.sources.len() - 1
+    end add
+
+    // How many inputs it holds.
+    len(self) -> usize = self.sources.len()
+
+    // The input at an index, in the order they were added.
+    at(self, i: usize) -> Source = self.sources[i]
+
+    // The offset input `i` starts at in the shared space.
+    base(self, i: usize) -> usize = self.bases[i]
+
+    // A span measured inside input `i`, moved to where that input sits in the shared space.
+    span_in(self, i: usize, local: Span) -> Span = Span(self.bases[i] + local.start, self.bases[i] + local.end)
+
+    // Which input an offset is in, or `None` when there are no inputs to be in.
+    //
+    // A binary search over the starts, so a program of many files pays the logarithm of their count.
+    // An offset past the end of the last input is the last input's, which -- as `Source.locate` does
+    // with an offset past its end -- is where a report about a truncated program wants to point.
+    index_of(self, offset: usize) -> Option[usize]
+        if self.bases.is_empty() then return None
+
+        val (found, i) = binary_search(self.bases.view(), offset)
+
+        // The first start not below `offset`: its own input on a hit, one input too far on a miss. The
+        // first start is 0, so a miss is never at index 0.
+        Some(if found then i else i - 1)
+    end index_of
+
+    // The line and column an offset falls on, in its own input.
+    locate(self, offset: usize) -> Option[Loc] =
+        self.index_of(offset) match
+            Some(i) -> Some(self.sources[i].locate(offset - self.bases[i]))
+            None -> None
+
+    // `name:line:col` of an offset, which is what a test asserts a place with; `?` with no inputs.
+    where(self, offset: usize) -> string =
+        self.index_of(offset) match
+            Some(i) -> s"${self.sources[i].name}:${self.sources[i].locate(offset - self.bases[i])}"
+            None -> "?"
+
+    // One diagnostic, quoted from the input it is in, under that input's name and line:col.
+    //
+    // **A span that runs past the end of the input it starts in is drawn in that input and stops at
+    // its end** -- the rule a span over several lines already follows, one level up. Such a span is
+    // assembled by `Span.to` out of two nodes from different files, which is a mistake in the grammar
+    // rather than in the input, and the place the reader can do something about is where it began.
+    // A span that ends before it begins stays an empty one, as `Diagnostic.render` draws it.
+    //
+    // With no inputs at all there is nothing to quote, and the diagnostic is drawn against an empty
+    // input named `?` rather than not drawn: a message lost is worse than a message unplaced.
+    render_one(self, d: Diagnostic) -> string
+        self.index_of(d.span.start) match
+            Some(i) ->
+                val base = self.bases[i]
+                val src = self.sources[i]
+                val top = base + src.bytes.len
+                val start = if d.span.start > top then top else d.span.start
+                val end = if d.span.end > top then top elif d.span.end < start then start else d.span.end
+                val local = Span(start - base, end - base)
+
+                Diagnostic(d.severity, local, d.message, d.label, d.note).render(src)
+            None ->
+                Diagnostic(d.severity, point(0), d.message, d.label, d.note).render(source_of("?", ""))
+    end render_one
+end SourceSet
+
+// An empty set, whose first input will start at offset 0.
+source_set() -> SourceSet = SourceSet(buf(), buf(), 0)
