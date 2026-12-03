@@ -13,7 +13,7 @@
 // This is the block a *consumer* writes to reach this package:
 //
 //     dependencies {
-//       parsing { git = "github.com/sysl-lang/parsing", version = "0.15.1" }
+//       parsing { git = "github.com/sysl-lang/parsing", version = "0.15.2" }
 //     }
 //
 // The coordinate names the package, `parsing`; the module a program imports is `sh.sysl.parsing`.
@@ -23,7 +23,7 @@
 
 package {
   name    = "parsing"
-  version = "0.15.1"
+  version = "0.15.2"
 
   // **The oldest compiler this builds with, and it is a released one.** Three of 0.0.76's changes
   // are written into these files rather than merely available to them: a `match` standing as an
@@ -38,6 +38,10 @@ package {
   sysl = "0.14.10"
 }
 
+// **0.15.2 -- THE EMPTY PRESUMED NAME.** `LineMap.mark(offset, line, "")` now gives the name `""`, as
+// `#line 5 ""` does in C99 6.10.4p4 (clang renders `:7:9: error: ...`); through 0.15.1 it kept the
+// old name. **Behaviour change**: a call that meant "keep the name" is `renumber`.
+//
 // **0.15.1 -- PRESUMED LOCATIONS.** `LineMap` holds a preprocessor's `#line` directives as marks --
 // `mark(offset, line, file)`, `renumber`, `rename` -- and `Diagnostic.render_mapped` and
 // `Report.render_mapped` name the file and line they presume on the `-->` line and in the gutter, the

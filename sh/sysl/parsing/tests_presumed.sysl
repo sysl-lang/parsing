@@ -284,3 +284,136 @@ each_input_of_a_set_has_its_own_marks()
         "   | ^\n",
         "each input under its own marks")
 end each_input_of_a_set_has_its_own_marks
+
+// C99 6.10.4p4 allows `#line 5 ""`; clang then makes `__FILE__` empty and writes `:7:9: error: ...`.
+// Line 3 (offset 13) is the line after the directive, line 5 (offset 27) holds `z` at offset 35.
+private empty_named() -> Source = source_of("t.i", "a\n#line 5 \"\"\nint x;\nint w;\nint y = z;\n")
+
+@test
+an_empty_name_is_a_name_like_clangs()
+    val src = empty_named()
+    var lines = line_map()
+
+    lines.mark(13, 5, "")
+
+    assert_eq(lines.presumed(src, 35), Presumed("", 7, 9), "the name is empty, not t.i")
+    assert_eq(lines.presumed(src, 13), Presumed("", 5, 1))
+    assert_eq(lines.presumed(src, 0), Presumed("t.i", 1, 1), "before the mark it is where it is")
+    assert_eq(lines.presumed(src, 35).to_string(), ":7:9")
+
+    same(error(Span(35, 36), "undeclared").render_mapped(src, lines, 0),
+        "error: undeclared\n" +
+        " --> :7:9\n" +
+        "  |\n" +
+        "7 | int y = z;\n" +
+        "  |         ^\n",
+        "rendered as clang does")
+
+    var r = report()
+
+    r.add(error(Span(35, 36), "undeclared"))
+
+    same(r.render_mapped(src, lines, 0),
+        "error: undeclared\n" +
+        " --> :7:9\n" +
+        "  |\n" +
+        "7 | int y = z;\n" +
+        "  |         ^\n",
+        "and in a report")
+end an_empty_name_is_a_name_like_clangs
+
+@test
+renumber_keeps_the_name_and_rename_may_empty_it()
+    val src = empty_named()
+    var kept = line_map()
+
+    kept.mark(0, 1, "u.c")
+    kept.renumber(13, 5)
+
+    assert_eq(kept.presumed(src, 35), Presumed("u.c", 7, 9), "renumber keeps the name")
+
+    var plain = line_map()
+
+    plain.renumber(13, 5)
+
+    assert_eq(plain.presumed(src, 35), Presumed("t.i", 7, 9), "and the source's own name")
+
+    var emptied = line_map()
+
+    emptied.mark(0, 1, "u.c")
+    emptied.rename(13, "")
+
+    assert_eq(emptied.presumed(src, 35), Presumed("", 5, 9), "rename to empty gives an empty name, same numbering")
+end renumber_keeps_the_name_and_rename_may_empty_it
+
+@test
+an_empty_name_outlives_a_renumber_and_yields_to_a_later_name()
+    val src = empty_named()
+    var after = line_map()
+
+    after.mark(13, 5, "")
+    after.renumber(20, 50)
+
+    assert_eq(after.presumed(src, 35), Presumed("", 51, 9), "a later renumber leaves the empty name")
+
+    var later = line_map()
+
+    later.mark(13, 5, "")
+    later.mark(20, 9, "v.h")
+
+    assert_eq(later.presumed(src, 35), Presumed("v.h", 10, 9), "a later name wins")
+    assert_eq(later.presumed(src, 13), Presumed("", 5, 1), "the empty name held before it")
+
+    var back = line_map()
+
+    back.mark(13, 5, "u.c")
+    back.mark(20, 6, "")
+
+    assert_eq(back.presumed(src, 35), Presumed("", 7, 9), "an empty name wins over an earlier name")
+    assert_eq(back.presumed(src, 13), Presumed("u.c", 5, 1))
+end an_empty_name_outlives_a_renumber_and_yields_to_a_later_name
+
+@test
+an_empty_name_in_a_set_is_per_input()
+    var set = source_set()
+
+    set.add(source_of("a", "x\ny\n"))
+    set.add(source_of("b", "p\nq\nr\n"))
+    set.mark(0, 2, 5, "")
+    set.rename(1, 2, "")
+    set.mark(1, 4, 3, "w.h")
+
+    assert_eq(set.presumed(2).unwrap(), Presumed("", 5, 1), "a's mark names it empty")
+    assert_eq(set.presumed(5).unwrap(), Presumed("b", 1, 1), "and says nothing about b")
+    assert_eq(set.presumed(7).unwrap(), Presumed("", 2, 1), "b's rename to empty")
+    assert_eq(set.presumed(9).unwrap(), Presumed("w.h", 3, 1), "b's later name wins")
+
+    var kept = source_set()
+
+    kept.add(source_of("a", "x\ny\n"))
+    kept.add(source_of("b", "p\nq\n"))
+    kept.mark(1, 0, 3, "n.h")
+    kept.renumber(1, 2, 8)
+
+    assert_eq(kept.presumed(7).unwrap(), Presumed("n.h", 8, 1), "renumber in a set keeps the name")
+
+    var gone = source_set()
+
+    gone.add(source_of("a", "x\ny\n"))
+    gone.mark(0, 0, 3, "")
+    gone.renumber(0, 2, 8)
+
+    assert_eq(gone.presumed(2).unwrap(), Presumed("", 8, 1), "and keeps an empty one")
+
+    var r = report()
+
+    r.add(error(Span(2, 3), "y"))
+
+    same(r.render_in(set),
+        "error: y\n" +
+        " --> :5:1\n" +
+        "  |\n" +
+        "5 | y\n" +
+        "  | ^\n",
+        "a set renders an empty name")
+end an_empty_name_in_a_set_is_per_input

@@ -23,12 +23,13 @@ struct LineMap
     // counts on from there. This is what `#line 12 "util.h"` says, with `offset` the start of the
     // line after the directive.
     //
-    // A `line` of 0 leaves the numbering as it was and a `file` of `""` leaves the name, which is
-    // what `renumber` and `rename` write; C forbids `#line 0` and a file has no empty name.
-    mark(*self, offset: usize, line: usize, file: string) = self.marks.push(LineMark(offset, line, file))
+    // A `line` of 0 leaves the numbering as it was, which is what `rename` writes; C forbids
+    // `#line 0`. The name is always set, and `""` is a name: `#line 5 ""` makes `__FILE__` empty, and
+    // clang renders its diagnostics as `:7:9: error: ...`. Leaving the name alone is `renumber`.
+    mark(*self, offset: usize, line: usize, file: string) = self.marks.push(LineMark(offset, line, Some(file)))
 
     // `#line 12` with no file: from `offset` on the line is 12, in whichever file was in effect.
-    renumber(*self, offset: usize, line: usize) = self.mark(offset, line, "")
+    renumber(*self, offset: usize, line: usize) = self.marks.push(LineMark(offset, line, None))
 
     // A new name and no new number: from `offset` on the lines are named `file` and keep counting as
     // they were.
@@ -63,10 +64,10 @@ struct LineMap
             if m.from < base || m.from > top then continue
 
             if m.line != 0 && self.supersedes(i, numbered) then numbered = Some(i)
-            if m.file != "" && self.supersedes(i, named) then named = Some(i)
+            if m.file.is_some() && self.supersedes(i, named) then named = Some(i)
 
         val name = named match
-            Some(j) -> self.marks[j].file
+            Some(j) -> self.marks[j].file.unwrap_or(src.name)
             None -> src.name
 
         numbered match
@@ -85,11 +86,12 @@ end LineMap
 // An empty map, under which every place is where it is.
 line_map() -> LineMap = LineMap(buf())
 
-// One directive's word: from `from` on, the line is `line` (0: as it was) in `file` (`""`: as it was).
+// One directive's word: from `from` on, the line is `line` (0: as it was) in `file` (`None`: as it
+// was; `Some("")` is the empty name).
 private struct LineMark
     from: usize
     line: usize
-    file: string
+    file: Option[string]
 
 // A presumed place: the name and line a mark gave it, and the column it really has.
 struct Presumed

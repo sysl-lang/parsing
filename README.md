@@ -48,12 +48,12 @@ Name it in your project's `sysl.hocon` and `sysl build` fetches it:
 
 ```hocon
 dependencies {
-  parsing { git = "github.com/sysl-lang/parsing", version = "0.15.1" }
+  parsing { git = "github.com/sysl-lang/parsing", version = "0.15.2" }
 }
 ```
 
 The coordinate is an identity rather than a URL, so it carries no `https://`, and `version` is the
-tag `v0.15.1` here. It needs sysl 0.14.10 or newer; `sysl.hocon` says why.
+tag `v0.15.2` here. It needs sysl 0.14.10 or newer; `sysl.hocon` says why.
 
 Or build it into an artifact and compile against that, which needs no fetching:
 
@@ -166,6 +166,10 @@ lines.mark(next, 40, "util.c")         // or lines.renumber(next, 40), lines.ren
 print(d.render_mapped(src, lines))    // error: ... --> util.c:40:9
 print(r.render_mapped(src, lines))    // a Report, likewise; both take col_shift as well
 ```
+
+`mark` always sets the name, and `""` is a name: `#line 5 ""` is legal C and clang renders it as
+`:7:9: error: ...`, which `lines.mark(next, 5, "")` gives too. A call that means "keep the name" is
+`renumber`.
 
 `lines.presumed(src, offset)` answers the place itself (`util.c:40:9`). A `SourceSet` keeps marks for
 each of its files — `set.mark(i, offset, line, file)`, `set.renumber`, `set.rename`, with the offset

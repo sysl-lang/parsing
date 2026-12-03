@@ -81,7 +81,7 @@ struct SourceSet
     mark(*self, i: usize, offset: usize, line: usize, file: string) = self.lines.mark(self.bases[i] + offset, line, file)
 
     // `LineMap.renumber`, in input `i`.
-    renumber(*self, i: usize, offset: usize, line: usize) = self.lines.mark(self.bases[i] + offset, line, "")
+    renumber(*self, i: usize, offset: usize, line: usize) = self.lines.renumber(self.bases[i] + offset, line)
 
     // `LineMap.rename`, in input `i`.
     rename(*self, i: usize, offset: usize, file: string) = self.lines.mark(self.bases[i] + offset, 0, file)
