@@ -97,10 +97,25 @@ struct Diagnostic
     // stripped text, and the place the reader has open is that many columns further along. The shift
     // is added to the column the `-->` line names and to nothing else: the quoted line and the caret
     // are the text that was read, which is what the span is a span of.
-    render(self, src: Source, col_shift: usize = 0) -> string
+    render(self, src: Source, col_shift: usize = 0) -> string =
+        self.draw(src, src.name, src.locate(self.span.start).line, col_shift)
+
+    // The same, naming the place `lines` presumes -- the file and line a `#line` directive said --
+    // on the `-->` line and in the gutter, while the quoted line and the caret stay the text read.
+    //
+    // **The gutter carries the presumed number too**, so the line the reader is shown is labelled
+    // with the number the `-->` line sends them to; two numbers for one line is a puzzle.
+    render_mapped(self, src: Source, lines: LineMap, col_shift: usize = 0) -> string
+        val at = lines.presumed(src, self.span.start)
+
+        self.draw(src, at.name, at.line, col_shift)
+    end render_mapped
+
+    // The rendering, with the name and line number it prints given; the text is `src`'s own.
+    private[parsing] draw(self, src: Source, name: string, line: usize, col_shift: usize) -> string
         val from = src.locate(self.span.start)
         val line_text = src.line_text(from.line)
-        val number = from.line.to_string()
+        val number = line.to_string()
         val gutter = number.bytes.len
         var b = str_builder()
 
@@ -110,7 +125,7 @@ struct Diagnostic
         b.push("\n")
         pad(&b, gutter)
         b.push("--> ")
-        b.push(src.name)
+        b.push(name)
         b.push(":")
         b.push(number)
         b.push(":")
@@ -163,7 +178,7 @@ struct Diagnostic
             b.push("\n")
 
         b.finish()
-    end render
+    end draw
 end Diagnostic
 
 // The three that get written most, as functions rather than as a constructor with five arguments.
@@ -406,7 +421,11 @@ struct Report
     // a caller that prints one and then walks its items gets them in the order it added them.
     //
     // `col_shift` reaches every diagnostic's `-->` line, as `Diagnostic.render` describes.
-    render(self, src: Source, col_shift: usize = 0) -> string
+    render(self, src: Source, col_shift: usize = 0) -> string = self.render_mapped(src, line_map(), col_shift)
+
+    // The same, every diagnostic naming the place `lines` presumes, as `Diagnostic.render_mapped`
+    // draws it.
+    render_mapped(self, src: Source, lines: LineMap, col_shift: usize = 0) -> string
         var b = str_builder()
         val xs = self.placed()
         val shown = self.shown(xs.len())
@@ -414,16 +433,17 @@ struct Report
         for i in 0..<shown
             if i > 0 then b.push("\n")
 
-            b.push(self.items[xs[i].index].render(src, col_shift))
+            b.push(self.items[xs[i].index].render_mapped(src, lines, col_shift))
 
         if shown < xs.len() then
             b.push(s"\nshowing the first ${shown} of ${xs.len()}\n")
 
         b.finish()
-    end render
+    end render_mapped
 
     // The same, for a program read from several inputs: every diagnostic quoted from its own input,
-    // under that input's name and line:col, as `SourceSet.render_one` draws it.
+    // under that input's name and line:col -- or the ones the set's marks presume -- as
+    // `SourceSet.render_one` draws it.
     //
     // **The order is the shared offset space's**, so the inputs come in the order they were added and
     // each one's diagnostics in the order of their places -- and **the limit is the whole report's**:

@@ -19,10 +19,15 @@ import sysl.slices.binary_search
 //
 // A scanner reads each input on its own, measuring from zero as it always does, and `span_in` moves
 // what it produced into the shared space.
+//
+// **Each input has its own `#line` marks**, kept in one `LineMap` over the shared space: `mark`,
+// `renumber` and `rename` take an offset inside input `i`, as a scanner measured it, and a mark says
+// nothing about any other input -- an included file starts under its own name and from line 1.
 struct SourceSet
     sources: Buf[Source]
     bases: Buf[usize]
     next: usize
+    lines: LineMap
 
     // An input given the next range; the answer is its index.
     add(*self, src: Source) -> usize
@@ -71,7 +76,25 @@ struct SourceSet
             Some(i) -> s"${self.sources[i].name}:${self.sources[i].locate(offset - self.bases[i])}"
             None -> "?"
 
-    // One diagnostic, quoted from the input it is in, under that input's name and line:col.
+    // From `offset` in input `i` on, the line holding it is line `line` of `file`, as
+    // `LineMap.mark` says.
+    mark(*self, i: usize, offset: usize, line: usize, file: string) = self.lines.mark(self.bases[i] + offset, line, file)
+
+    // `LineMap.renumber`, in input `i`.
+    renumber(*self, i: usize, offset: usize, line: usize) = self.lines.mark(self.bases[i] + offset, line, "")
+
+    // `LineMap.rename`, in input `i`.
+    rename(*self, i: usize, offset: usize, file: string) = self.lines.mark(self.bases[i] + offset, 0, file)
+
+    // Where an offset presumes to be, after its input's marks; `None` with no inputs. `where` stays
+    // the place itself.
+    presumed(self, offset: usize) -> Option[Presumed] =
+        self.index_of(offset) match
+            Some(i) -> Some(self.lines.presumed_from(self.sources[i], offset - self.bases[i], self.bases[i]))
+            None -> None
+
+    // One diagnostic, quoted from the input it is in, under that input's name and line:col -- the
+    // presumed ones where the input has marks, the quoted line and caret staying the text read.
     //
     // **A span that runs past the end of the input it starts in is drawn in that input and stops at
     // its end** -- the rule a span over several lines already follows, one level up. Such a span is
@@ -90,12 +113,13 @@ struct SourceSet
                 val start = if d.span.start > top then top else d.span.start
                 val end = if d.span.end > top then top elif d.span.end < start then start else d.span.end
                 val local = Span(start - base, end - base)
+                val at = self.lines.presumed_from(src, local.start, base)
 
-                Diagnostic(d.severity, local, d.message, d.label, d.note).render(src)
+                Diagnostic(d.severity, local, d.message, d.label, d.note).draw(src, at.name, at.line, 0)
             None ->
                 Diagnostic(d.severity, point(0), d.message, d.label, d.note).render(source_of("?", ""))
     end render_one
 end SourceSet
 
 // An empty set, whose first input will start at offset 0.
-source_set() -> SourceSet = SourceSet(buf(), buf(), 0)
+source_set() -> SourceSet = SourceSet(buf(), buf(), 0, line_map())

@@ -1,0 +1,286 @@
+module sh.sysl.parsing
+@tests
+
+// What `LineMap` and the presumed-location renderings claim, run by `sysl test .`.
+
+// An unmapped caller renders byte for byte what v0.15.0 rendered: these strings were checked against
+// v0.15.0's own `diag.sysl` before anything here was written.
+@test
+an_unmapped_render_is_v0_15_0s_byte_for_byte()
+    val src = source_of("m.c", "int a;\n\tx = \u{4e16}y;\nint b;\nint c;\nint d;\nint e;\nint f;\nint g;\nint h;\nint i;\nz")
+
+    same(error(Span(12, 15), "wide").with_label("here").with_note("a note").render(src),
+        "error: wide\n" +
+        " --> m.c:2:6\n" +
+        "  |\n" +
+        "2 | \tx = \u{4e16}y;\n" +
+        "  | \t    ^^ here\n" +
+        "  |\n" +
+        "  = note: a note\n",
+        "a tab and a wide character before the caret")
+
+    same(warning(Span(71, 72), "ten").render(src, 4),
+        "warning: ten\n" +
+        "  --> m.c:10:9\n" +
+        "   |\n" +
+        "10 | int i;\n" +
+        "   |     ^\n",
+        "a two-digit gutter and a column shift")
+
+    var r = report()
+
+    r.add(error(Span(75, 77), "past"))
+    r.add(error(point(0), "first"))
+
+    same(r.render(src, 2),
+        "error: first\n" +
+        " --> m.c:1:3\n" +
+        "  |\n" +
+        "1 | int a;\n" +
+        "  | ^\n" +
+        "\n" +
+        "error: past\n" +
+        "  --> m.c:11:4\n" +
+        "   |\n" +
+        "11 | z\n" +
+        "   |  ^\n",
+        "a report, sorted, shifted")
+
+    var set = source_set()
+
+    set.add(source_of("a.c", "ab\n"))
+    set.add(source_of("b.h", "cd"))
+
+    var s = report()
+
+    s.add(error(set.span_in(1, Span(1, 2)), "in b"))
+    s.add(error(Span(0, 9), "runs on"))
+
+    same(s.render_in(set),
+        "error: runs on\n" +
+        " --> a.c:1:1\n" +
+        "  |\n" +
+        "1 | ab\n" +
+        "  | ^^\n" +
+        "\n" +
+        "error: in b\n" +
+        " --> b.h:1:2\n" +
+        "  |\n" +
+        "1 | cd\n" +
+        "  |  ^\n",
+        "a report over a set")
+end an_unmapped_render_is_v0_15_0s_byte_for_byte
+
+// A preprocessed text: line 2 is the directive, line 3 (offset 17) the line it names, and `y` is at
+// offset 25, `z` at 28.
+private preprocessed() -> Source = source_of("t.i", "a\n#line 40 \"u.c\"\nint x = y;\nz;\n")
+
+@test
+a_line_directive_moves_the_file_and_line_and_not_the_caret()
+    val src = preprocessed()
+    var lines = line_map()
+
+    lines.mark(17, 40, "u.c")
+
+    val d = error(Span(25, 26), "undeclared").with_label("here")
+
+    same(d.render_mapped(src, lines),
+        "error: undeclared\n" +
+        "  --> u.c:40:9\n" +
+        "   |\n" +
+        "40 | int x = y;\n" +
+        "   |         ^ here\n",
+        "named where the directive says, quoted as read")
+
+    // The caret's line is the plain rendering's, moved right only by the wider gutter.
+    same(d.render(src),
+        "error: undeclared\n" +
+        " --> t.i:3:9\n" +
+        "  |\n" +
+        "3 | int x = y;\n" +
+        "  |         ^ here\n",
+        "the same diagnostic unmapped")
+
+    assert_eq(lines.presumed(src, 28), Presumed("u.c", 41, 1), "the next line counts on")
+    assert_eq(lines.presumed(src, 25).to_string(), "u.c:40:9")
+    assert_eq(lines.len(), 1)
+end a_line_directive_moves_the_file_and_line_and_not_the_caret
+
+@test
+a_place_before_any_mark_is_where_it_is()
+    val src = preprocessed()
+    var lines = line_map()
+
+    assert(lines.is_empty())
+    assert_eq(lines.presumed(src, 25), Presumed("t.i", 3, 9), "an empty map moves nothing")
+
+    lines.mark(17, 40, "u.c")
+
+    assert_eq(lines.presumed(src, 0), Presumed("t.i", 1, 1))
+    assert_eq(lines.presumed(src, 16), Presumed("t.i", 2, 15), "the directive's own line is before it")
+
+    same(error(point(0), "early").render_mapped(src, lines),
+        "error: early\n" +
+        " --> t.i:1:1\n" +
+        "  |\n" +
+        "1 | a\n" +
+        "  | ^\n",
+        "rendered as if unmapped")
+end a_place_before_any_mark_is_where_it_is
+
+@test
+two_marks_in_one_source_each_rule_from_where_they_stand()
+    val src = preprocessed()
+    var lines = line_map()
+
+    lines.mark(17, 40, "u.c")
+    lines.mark(28, 7, "v.h")
+
+    assert_eq(lines.presumed(src, 25), Presumed("u.c", 40, 9))
+    assert_eq(lines.presumed(src, 28), Presumed("v.h", 7, 1))
+    assert_eq(lines.presumed(src, 31), Presumed("v.h", 8, 1), "the empty last line")
+
+    // Marked in the other order, the map is the same.
+    var back = line_map()
+
+    back.mark(28, 7, "v.h")
+    back.mark(17, 40, "u.c")
+
+    assert_eq(back.presumed(src, 25), Presumed("u.c", 40, 9))
+    assert_eq(back.presumed(src, 28), Presumed("v.h", 7, 1))
+
+    // Two marks at one offset: the later word wins.
+    var twice = line_map()
+
+    twice.mark(17, 40, "u.c")
+    twice.mark(17, 90, "x.c")
+
+    assert_eq(twice.presumed(src, 25), Presumed("x.c", 90, 9))
+end two_marks_in_one_source_each_rule_from_where_they_stand
+
+@test
+a_mark_may_rename_alone_or_renumber_alone()
+    val src = preprocessed()
+
+    var named = line_map()
+
+    named.rename(17, "w.c")
+    assert_eq(named.presumed(src, 25), Presumed("w.c", 3, 9), "the numbering is the real one")
+
+    var numbered = line_map()
+
+    numbered.renumber(17, 40)
+    assert_eq(numbered.presumed(src, 25), Presumed("t.i", 40, 9), "the name is the source's")
+
+    // Each keeps what the mark before it said.
+    var both = line_map()
+
+    both.mark(17, 40, "u.c")
+    both.renumber(28, 100)
+    assert_eq(both.presumed(src, 28), Presumed("u.c", 100, 1), "the name carries on")
+
+    var other = line_map()
+
+    other.mark(17, 40, "u.c")
+    other.rename(28, "w.c")
+    assert_eq(other.presumed(src, 28), Presumed("w.c", 41, 1), "the numbering carries on")
+
+    // A line numbered below the real one counts from there.
+    var low = line_map()
+
+    low.renumber(28, 1)
+    assert_eq(low.presumed(src, 28), Presumed("t.i", 1, 1))
+    assert_eq(low.presumed(src, 31), Presumed("t.i", 2, 1))
+
+    // A mark inside a line numbers the line it is in, from its own offset on.
+    var inside = line_map()
+
+    inside.renumber(20, 50)
+    assert_eq(inside.presumed(src, 17), Presumed("t.i", 3, 1), "before the mark on its line")
+    assert_eq(inside.presumed(src, 25), Presumed("t.i", 50, 9))
+end a_mark_may_rename_alone_or_renumber_alone
+
+@test
+the_column_shift_and_the_map_move_different_numbers()
+    val src = preprocessed()
+    var lines = line_map()
+
+    lines.mark(17, 40, "u.c")
+
+    same(error(Span(25, 26), "undeclared").render_mapped(src, lines, 4),
+        "error: undeclared\n" +
+        "  --> u.c:40:13\n" +
+        "   |\n" +
+        "40 | int x = y;\n" +
+        "   |         ^\n",
+        "the shift moves the column, the map the line")
+
+    var r = report()
+
+    r.add(error(Span(28, 29), "second"))
+    r.add(error(point(0), "first"))
+
+    same(r.render_mapped(src, lines, 2),
+        "error: first\n" +
+        " --> t.i:1:3\n" +
+        "  |\n" +
+        "1 | a\n" +
+        "  | ^\n" +
+        "\n" +
+        "error: second\n" +
+        "  --> u.c:41:3\n" +
+        "   |\n" +
+        "41 | z;\n" +
+        "   | ^\n",
+        "a report, sorted, each diagnostic under its own presumed place")
+end the_column_shift_and_the_map_move_different_numbers
+
+@test
+each_input_of_a_set_has_its_own_marks()
+    var set = source_set()
+
+    set.add(source_of("a", "x\ny\n"))
+    set.add(source_of("b", "p\nq\n"))
+    set.mark(0, 2, 10, "a.h")
+    set.renumber(1, 2, 20)
+    set.add(source_of("c", "r\ns\nt"))
+    set.rename(2, 2, "c.h")
+    set.mark(2, 4, 9, "d.h")
+
+    assert_eq(set.base(1), 5)
+    assert_eq(set.base(2), 10)
+    assert_eq(set.presumed(10).unwrap(), Presumed("c", 1, 1), "the third input before its marks")
+    assert_eq(set.presumed(12).unwrap(), Presumed("c.h", 2, 1), "a rename in it")
+    assert_eq(set.presumed(14).unwrap(), Presumed("d.h", 9, 1), "and a mark")
+    assert_eq(set.presumed(2).unwrap(), Presumed("a.h", 10, 1))
+    assert_eq(set.presumed(5).unwrap(), Presumed("b", 1, 1), "a's mark says nothing about b")
+    assert_eq(set.presumed(7).unwrap(), Presumed("b", 20, 1), "b's name is its own")
+    assert_eq(set.where(7), "b:2:1", "where is the place itself")
+    assert(source_set().presumed(0).is_none())
+
+    var r = report()
+
+    r.add(error(Span(7, 8), "q"))
+    r.add(error(Span(5, 6), "p"))
+    r.add(error(Span(2, 3), "y"))
+
+    same(r.render_in(set),
+        "error: y\n" +
+        "  --> a.h:10:1\n" +
+        "   |\n" +
+        "10 | y\n" +
+        "   | ^\n" +
+        "\n" +
+        "error: p\n" +
+        " --> b:1:1\n" +
+        "  |\n" +
+        "1 | p\n" +
+        "  | ^\n" +
+        "\n" +
+        "error: q\n" +
+        "  --> b:20:1\n" +
+        "   |\n" +
+        "20 | q\n" +
+        "   | ^\n",
+        "each input under its own marks")
+end each_input_of_a_set_has_its_own_marks

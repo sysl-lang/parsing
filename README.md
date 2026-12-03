@@ -48,12 +48,12 @@ Name it in your project's `sysl.hocon` and `sysl build` fetches it:
 
 ```hocon
 dependencies {
-  parsing { git = "github.com/sysl-lang/parsing", version = "0.15.0" }
+  parsing { git = "github.com/sysl-lang/parsing", version = "0.15.1" }
 }
 ```
 
 The coordinate is an identity rather than a URL, so it carries no `https://`, and `version` is the
-tag `v0.15.0` here. It needs sysl 0.14.3 or newer; `sysl.hocon` says why.
+tag `v0.15.1` here. It needs sysl 0.14.10 or newer; `sysl.hocon` says why.
 
 Or build it into an artifact and compile against that, which needs no fetching:
 
@@ -151,6 +151,27 @@ own. `report.render_in(set)` quotes every diagnostic from its own file under tha
 offset order — the files in the order they were added — and **the limit counts the whole report**:
 five shown is five in all, not five per file. A span that runs on into the next file is drawn in
 the file it starts in, its caret stopping at that file's end.
+
+Text a preprocessor wrote says where its lines came from with `#line 40 "util.c"`, and a diagnostic
+should name that place — what clang calls the **presumed** location — rather than the line of the
+preprocessed text. A `LineMap` holds those directives as marks, and `render_mapped` names the place
+they presume on the `-->` line and in the gutter, while the quoted line and caret stay the text read:
+
+```sysl
+var lines = line_map()
+
+// On `#line 40 "util.c"`, with `next` the offset of the line after the directive:
+lines.mark(next, 40, "util.c")         // or lines.renumber(next, 40), lines.rename(next, "util.c")
+
+print(d.render_mapped(src, lines))    // error: ... --> util.c:40:9
+print(r.render_mapped(src, lines))    // a Report, likewise; both take col_shift as well
+```
+
+`lines.presumed(src, offset)` answers the place itself (`util.c:40:9`). A `SourceSet` keeps marks for
+each of its files — `set.mark(i, offset, line, file)`, `set.renumber`, `set.rename`, with the offset
+inside file `i` — and `report.render_in(set)` and `set.presumed(offset)` honour them; `set.where` stays
+the place as read. A mark in one file says nothing about another. With no marks, every rendering is
+byte for byte what it was.
 
 Nothing here is coloured. ANSI belongs to the program that knows whether its output is a terminal.
 

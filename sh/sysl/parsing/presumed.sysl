@@ -1,0 +1,104 @@
+module sh.sysl.parsing
+
+import sysl.buf.{Buf, buf}
+
+// Where a place PRESUMES to be: the file and line a `#line` directive said, rather than the ones the
+// bytes were read from.
+//
+// **A preprocessor's output is not the user's file.** A C front end reads text its preprocessor
+// wrote, and that text says where each of its lines came from with `#line 12 "util.h"` (or the
+// `# 12 "util.h"` marker a preprocessor emits). A diagnostic naming the preprocessed text's own line
+// is a number nobody can find; clang calls the place the directive names the PRESUMED location and
+// names it in every message, while the line it quotes and the caret under it stay the text it read.
+//
+// **The map is a list of marks in the offsets of the text being read, consulted only when a
+// diagnostic is drawn.** A `#line` handler knows two things -- where the next line starts and what
+// the directive said -- and that is all a mark holds, so the lexer does no line arithmetic. The cost
+// falls on rendering, which walks the marks before the place it draws; a report draws a handful of
+// diagnostics, and a caller that makes no marks pays nothing, since the plain `render` never asks.
+struct LineMap
+    private marks: Buf[LineMark]
+
+    // From `offset` on, the line holding `offset` is line `line` of `file`, and every line after it
+    // counts on from there. This is what `#line 12 "util.h"` says, with `offset` the start of the
+    // line after the directive.
+    //
+    // A `line` of 0 leaves the numbering as it was and a `file` of `""` leaves the name, which is
+    // what `renumber` and `rename` write; C forbids `#line 0` and a file has no empty name.
+    mark(*self, offset: usize, line: usize, file: string) = self.marks.push(LineMark(offset, line, file))
+
+    // `#line 12` with no file: from `offset` on the line is 12, in whichever file was in effect.
+    renumber(*self, offset: usize, line: usize) = self.mark(offset, line, "")
+
+    // A new name and no new number: from `offset` on the lines are named `file` and keep counting as
+    // they were.
+    rename(*self, offset: usize, file: string) = self.mark(offset, 0, file)
+
+    // How many marks it holds.
+    len(self) -> usize = self.marks.len()
+
+    is_empty(self) -> bool = self.marks.is_empty()
+
+    // Where an offset in `src` presumes to be. Before any mark it is where it is, under `src.name`.
+    presumed(self, src: Source, offset: usize) -> Presumed = self.presumed_from(src, offset, 0)
+
+    // The same, for a map whose marks sit `base` further along than `src`'s own offsets -- the shared
+    // space of a `SourceSet`, where every other input's marks are outside `src`'s range and ignored.
+    //
+    // **The column is the real one**: a `#line` names a line, and the text on it is the text read.
+    //
+    // **The line is the nearest numbering mark's and the name the nearest naming mark's**, each the
+    // last one at or before `offset`, which is what reading the marks in order would leave in effect.
+    // Asked that way the marks need no order: a caller that marks out of order gets the map it
+    // described, and of two marks at one offset the one made later wins.
+    private[parsing] presumed_from(self, src: Source, offset: usize, base: usize) -> Presumed
+        val at = src.locate(offset)
+        val top = base + offset
+        var named: Option[usize] = None
+        var numbered: Option[usize] = None
+
+        for i in 0..<self.marks.len()
+            val m = self.marks[i]
+
+            if m.from < base || m.from > top then continue
+
+            if m.line != 0 && self.supersedes(i, numbered) then numbered = Some(i)
+            if m.file != "" && self.supersedes(i, named) then named = Some(i)
+
+        val name = named match
+            Some(j) -> self.marks[j].file
+            None -> src.name
+
+        numbered match
+            // The mark is at or before `offset`, so its line is not past `at.line`.
+            Some(j) -> Presumed(name, self.marks[j].line + (at.line - src.locate(self.marks[j].from - base).line), at.col)
+            None -> Presumed(name, at.line, at.col)
+    end presumed_from
+
+    // Whether mark `i`, made after mark `j`, is the one in effect over both.
+    private supersedes(self, i: usize, j: Option[usize]) -> bool =
+        j match
+            Some(k) -> self.marks[i].from >= self.marks[k].from
+            None -> true
+end LineMap
+
+// An empty map, under which every place is where it is.
+line_map() -> LineMap = LineMap(buf())
+
+// One directive's word: from `from` on, the line is `line` (0: as it was) in `file` (`""`: as it was).
+private struct LineMark
+    from: usize
+    line: usize
+    file: string
+
+// A presumed place: the name and line a mark gave it, and the column it really has.
+struct Presumed
+    name: string
+    line: usize
+    col: usize
+
+impl Eq for Presumed
+    eq(self, rhs: Presumed) -> bool = self.name == rhs.name && self.line == rhs.line && self.col == rhs.col
+
+impl Display for Presumed
+    display(self, out: *Writer, fmt: FormatSpec) = display_str(s"${self.name}:${self.line}:${self.col}", out, fmt)
