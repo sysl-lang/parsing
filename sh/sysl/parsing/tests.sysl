@@ -663,12 +663,12 @@ end brackets_are_counted_past
 // `private` in sysl is private to the *file*.
 same(got: string, want: string, what: string, file: string = __FILE__, line: long = __LINE__)
     if got != want
-        print("\n")
-        print(what)
-        print("\nwanted:\n")
-        print(want)
-        print("got:\n")
-        print(got)
+        println("\n")
+        println(what)
+        println("\nwanted:\n")
+        println(want)
+        println("got:\n")
+        println(got)
 
     assert(got == want, what, file, line)
 end same

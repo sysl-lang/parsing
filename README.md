@@ -48,12 +48,12 @@ Name it in your project's `sysl.hocon` and `sysl build` fetches it:
 
 ```hocon
 dependencies {
-  parsing { git = "github.com/sysl-lang/parsing", version = "0.15.2" }
+  parsing { git = "github.com/sysl-lang/parsing", version = "0.15.3" }
 }
 ```
 
 The coordinate is an identity rather than a URL, so it carries no `https://`, and `version` is the
-tag `v0.15.2` here. It needs sysl 0.14.10 or newer; `sysl.hocon` says why.
+tag `v0.15.3` here. It needs sysl 0.19.0 or newer; `sysl.hocon` says why.
 
 Or build it into an artifact and compile against that, which needs no fetching:
 
@@ -74,16 +74,16 @@ main()
 
     val name = s.read_ident(is_ident_start, is_ident_cont)
 
-    print(name)                     // Some(0..<3)
+    println(name)                     // Some(0..<3)
 
     s.skip_blanks()
-    print(s.read_ident(is_ident_start, is_ident_cont))
+    println(s.read_ident(is_ident_start, is_ident_cont))
     s.skip_blanks()
-    print(s.accept(u8('=')))        // true
+    println(s.accept(u8('=')))        // true
     s.skip_blanks()
-    print(read_integer(&s))         // Ok(42)
+    println(read_integer(&s))         // Ok(42)
     s.skip_blanks()
-    print(s.skip_line_comment("//".bytes))
+    println(s.skip_line_comment("//".bytes))
 ```
 
 Everything above works in bytes, and that is not an oversight: every structural character of every
@@ -107,7 +107,7 @@ val src = source_of("config.json", text)
 val d = expected(span, "a value", found_at(src, span))
     .with_note("a value is a number, a string, `true`, `false`, `null`, an array or an object")
 
-print(d.render(src))
+println(d.render(src))
 ```
 
 ```
@@ -141,7 +141,7 @@ val defs = set.add(source_of("defs.h", defs_text))
 
 r.add(error(set.span_in(defs, local_span), "unknown type name"))
 
-print(r.render_in(set))
+println(r.render_in(set))
 ```
 
 `set.span_in(i, s)` moves a span a scanner measured inside file `i` into the shared space;
@@ -163,8 +163,8 @@ var lines = line_map()
 // On `#line 40 "util.c"`, with `next` the offset of the line after the directive:
 lines.mark(next, 40, "util.c")         // or lines.renumber(next, 40), lines.rename(next, "util.c")
 
-print(d.render_mapped(src, lines))    // error: ... --> util.c:40:9
-print(r.render_mapped(src, lines))    // a Report, likewise; both take col_shift as well
+println(d.render_mapped(src, lines))    // error: ... --> util.c:40:9
+println(r.render_mapped(src, lines))    // a Report, likewise; both take col_shift as well
 ```
 
 `mark` always sets the name, and `""` is a name: `#line 5 ""` is legal C and clang renders it as

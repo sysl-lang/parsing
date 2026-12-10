@@ -13,7 +13,7 @@
 // This is the block a *consumer* writes to reach this package:
 //
 //     dependencies {
-//       parsing { git = "github.com/sysl-lang/parsing", version = "0.15.2" }
+//       parsing { git = "github.com/sysl-lang/parsing", version = "0.15.3" }
 //     }
 //
 // The coordinate names the package, `parsing`; the module a program imports is `sh.sysl.parsing`.
@@ -23,7 +23,7 @@
 
 package {
   name    = "parsing"
-  version = "0.15.2"
+  version = "0.15.3"
 
   // **The oldest compiler this builds with, and it is a released one.** Three of 0.0.76's changes
   // are written into these files rather than merely available to them: a `match` standing as an
@@ -35,7 +35,10 @@ package {
   // **This package is what raised all three.** Writing it is what found them, which is the argument
   // for a package existing at all: the toolkit is the first thing in the org that reads text for a
   // living, so it is the first thing to notice what reading text is awkward to write.
-  sysl = "0.14.10"
+  //
+  // **0.15.3 raises the floor to 0.19.0** because its tests and README call `println`, the name that
+  // release gave the printing function; the library code is unchanged.
+  sysl = "0.19.0"
 }
 
 // **0.15.2 -- THE EMPTY PRESUMED NAME.** `LineMap.mark(offset, line, "")` now gives the name `""`, as
