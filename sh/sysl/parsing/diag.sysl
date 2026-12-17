@@ -174,7 +174,7 @@ struct Diagnostic
             b.push("\n")
             pad(&b, gutter + 1)
             b.push("= note: ")
-            b.push(self.note)
+            wrap_note(&b, self.note, gutter + 1 + 8)
             b.push("\n")
 
         b.finish()
@@ -506,6 +506,74 @@ private indent_like(b: *StrBuilder, text: []const u8)
 
     pad(b, columns(text[from..<text.len]))
 end indent_like
+
+// The widest a note's line may be, so that a rendering fits a printed page.
+private val note_limit: usize = 76
+
+// A note's text, written after `= note: ` -- `indent` columns in -- with every line kept within
+// `note_limit` columns. A line that already fits is copied byte for byte; a longer one breaks at
+// spaces, and each line after the first starts under the note's text. **A backtick code span is
+// never broken**, and a word or span wider than the room is kept whole on a line of its own.
+// Each line of a note that holds newlines is wrapped on its own terms.
+private wrap_note(b: *StrBuilder, note: string, indent: usize)
+    val room = if note_limit > indent then note_limit - indent else 1
+    val bytes = note.bytes
+    var from: usize = 0
+
+    for i in 0..bytes.len
+        if i == bytes.len || bytes[i] == u8('\n') then
+            if from > 0 then
+                b.push("\n")
+                pad(b, indent)
+
+            wrap_line(b, bytes[from..<i], indent, room)
+            from = i + 1
+end wrap_note
+
+private wrap_line(b: *StrBuilder, line: []const u8, indent: usize, room: usize)
+    if columns(line) <= room then
+        b.push(from_utf8_lossy(line))
+        return
+
+    var used: usize = 0
+    var i: usize = 0
+
+    loop
+        while i < line.len && line[i] == u8(' ')
+            i += 1
+
+        if i >= line.len then break
+
+        val start = i
+
+        while i < line.len && line[i] != u8(' ')
+            if line[i] == u8('`') then
+                var close = i + 1
+
+                while close < line.len && line[close] != u8('`')
+                    close += 1
+
+                // An unclosed backtick is an ordinary character.
+                i = if close < line.len then close + 1 else i + 1
+            else
+                i += 1
+
+        val token = line[start..<i]
+        val w = columns(token)
+
+        if used == 0 then
+            b.push(from_utf8_lossy(token))
+            used = w
+        elif used + 1 + w <= room then
+            b.push(" ")
+            b.push(from_utf8_lossy(token))
+            used += 1 + w
+        else
+            b.push("\n")
+            pad(b, indent)
+            b.push(from_utf8_lossy(token))
+            used = w
+end wrap_line
 
 // The `  |` that separates the message from the text it is about.
 private bar(b: *StrBuilder, gutter: usize)

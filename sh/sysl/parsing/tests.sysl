@@ -688,9 +688,121 @@ a_diagnostic_renders_the_way_the_compiler_does()
         "3 |   \"b\": ,\n" +
         "  |        ^ found `,`\n" +
         "  |\n" +
-        "  = note: a value is a number, a string, `true`, `false`, `null`, an array or an object\n",
+        "  = note: a value is a number, a string, `true`, `false`, `null`, an array\n" +
+        "          or an object\n",
         "the whole rendering")
 end a_diagnostic_renders_the_way_the_compiler_does
+
+// A note is rendered after `  = note: `, which is ten columns on a one-digit line number, so a
+// line of the note has sixty-six columns of room before the line reaches seventy-six.
+private val note_head: string = "error: m\n --> t:1:1\n  |\n1 | x\n  | ^\n  |\n"
+
+private note_render(note: string) -> string =
+    error(Span(0, 1), "m").with_note(note).render(source_of("t", "x"))
+
+private val six_words: string = "aaaaaaaaa bbbbbbbbb ccccccccc ddddddddd eeeeeeeee fffffffff"
+
+@test
+a_long_note_wraps_at_a_word()
+    same(note_render(s"$six_words ggggggggg hhhhhhhhh"),
+        note_head +
+        s"  = note: $six_words\n" +
+        "          ggggggggg hhhhhhhhh\n",
+        "the seventh word starts the second line, under the text")
+end a_long_note_wraps_at_a_word
+
+@test
+a_code_span_is_not_split()
+    same(note_render(s"$six_words `xxxx yyyy zzzz` tail"),
+        note_head +
+        s"  = note: $six_words\n" +
+        "          `xxxx yyyy zzzz` tail\n",
+        "the span moves down whole although its first word would have fitted")
+end a_code_span_is_not_split
+
+@test
+an_over_long_span_stays_whole()
+    val span = "`xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`"
+
+    same(note_render(s"short $span tail"),
+        note_head +
+        "  = note: short\n" +
+        s"          $span\n" +
+        "          tail\n",
+        "a span wider than the room is on a line of its own")
+end an_over_long_span_stays_whole
+
+@test
+a_short_note_is_unchanged()
+    same(note_render("a  note,   with `odd   spacing`"),
+        note_head + "  = note: a  note,   with `odd   spacing`\n",
+        "a note that fits is copied byte for byte")
+end a_short_note_is_unchanged
+
+@test
+a_line_of_seventy_six_columns_is_unchanged_and_seventy_seven_wraps()
+    same(note_render(s"$six_words ffffff"),
+        note_head + s"  = note: $six_words ffffff\n",
+        "seventy-six columns fit")
+    same(note_render(s"$six_words fffffff"),
+        note_head +
+        s"  = note: $six_words\n" +
+        "          fffffff\n",
+        "seventy-seven columns wrap")
+end a_line_of_seventy_six_columns_is_unchanged_and_seventy_seven_wraps
+
+@test
+a_note_holding_a_newline_wraps_each_line_on_its_own()
+    same(note_render("first\nsecond"),
+        note_head + "  = note: first\n          second\n",
+        "short lines are kept, the second under the text")
+    same(note_render(s"$six_words ggggggggg\nshort"),
+        note_head +
+        s"  = note: $six_words\n" +
+        "          ggggggggg\n" +
+        "          short\n",
+        "the first line wraps and the second is left alone")
+    same(note_render(s"one\n$six_words ggggggggg"),
+        note_head +
+        "  = note: one\n" +
+        s"          $six_words\n" +
+        "          ggggggggg\n",
+        "the second line wraps and the first is left alone")
+end a_note_holding_a_newline_wraps_each_line_on_its_own
+
+@test
+a_note_can_wrap_onto_several_lines()
+    same(note_render(s"$six_words $six_words $six_words ggggggggg"),
+        note_head +
+        s"  = note: $six_words\n" +
+        s"          $six_words\n" +
+        s"          $six_words\n" +
+        "          ggggggggg\n",
+        "three full lines and one more")
+end a_note_can_wrap_onto_several_lines
+
+@test
+note_columns_count_characters_not_bytes()
+    val six = "ééééééééé ééééééééé ééééééééé ééééééééé ééééééééé ééééééééé"
+
+    same(note_render(s"$six éééééé"),
+        note_head + s"  = note: $six éééééé\n",
+        "seventy-six columns of two-byte characters fit")
+    same(note_render(s"$six ééééééé"),
+        note_head +
+        s"  = note: $six\n" +
+        "          ééééééé\n",
+        "seventy-seven columns wrap")
+end note_columns_count_characters_not_bytes
+
+@test
+an_unclosed_backtick_is_an_ordinary_character()
+    same(note_render(s"$six_words `aaaaaaaa bbbb"),
+        note_head +
+        s"  = note: $six_words\n" +
+        "          `aaaaaaaa bbbb\n",
+        "without a closing backtick the words break as usual")
+end an_unclosed_backtick_is_an_ordinary_character
 
 @test
 a_caret_is_as_wide_as_its_span()
