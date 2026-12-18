@@ -111,6 +111,24 @@ struct Diagnostic
         self.draw(src, at.name, at.line, col_shift)
     end render_mapped
 
+    // The headline alone -- `error: ` and the message -- as a rendering's first lines show it:
+    // wrapped to fit 76 columns, each line after the first under the message's text, with no
+    // newline after the last. For a caller that reports a problem with no place to quote.
+    headline(self) -> string
+        var b = str_builder()
+
+        self.push_headline(&b)
+        b.finish()
+    end headline
+
+    private push_headline(self, b: *StrBuilder)
+        val head = self.severity.to_string()
+
+        b.push(head)
+        b.push(": ")
+        wrap_text(b, self.message, head.bytes.len + 2)
+    end push_headline
+
     // The rendering, with the name and line number it prints given; the text is `src`'s own.
     private[parsing] draw(self, src: Source, name: string, line: usize, col_shift: usize) -> string
         val from = src.locate(self.span.start)
@@ -119,9 +137,7 @@ struct Diagnostic
         val gutter = number.bytes.len
         var b = str_builder()
 
-        b.push(self.severity.to_string())
-        b.push(": ")
-        b.push(self.message)
+        self.push_headline(&b)
         b.push("\n")
         pad(&b, gutter)
         b.push("--> ")
@@ -174,7 +190,7 @@ struct Diagnostic
             b.push("\n")
             pad(&b, gutter + 1)
             b.push("= note: ")
-            wrap_note(&b, self.note, gutter + 1 + 8)
+            wrap_text(&b, self.note, gutter + 1 + 8)
             b.push("\n")
 
         b.finish()
@@ -507,17 +523,17 @@ private indent_like(b: *StrBuilder, text: []const u8)
     pad(b, columns(text[from..<text.len]))
 end indent_like
 
-// The widest a note's line may be, so that a rendering fits a printed page.
-private val note_limit: usize = 76
+// The widest a headline's or a note's line may be, so that a rendering fits a printed page.
+private val text_limit: usize = 76
 
-// A note's text, written after `= note: ` -- `indent` columns in -- with every line kept within
-// `note_limit` columns. A line that already fits is copied byte for byte; a longer one breaks at
-// spaces, and each line after the first starts under the note's text. **A backtick code span is
-// never broken**, and a word or span wider than the room is kept whole on a line of its own.
-// Each line of a note that holds newlines is wrapped on its own terms.
-private wrap_note(b: *StrBuilder, note: string, indent: usize)
-    val room = if note_limit > indent then note_limit - indent else 1
-    val bytes = note.bytes
+// A headline's or a note's text, written after `error: ` or `= note: ` -- `indent` columns in --
+// with every line kept within `text_limit` columns. A line that already fits is copied byte for
+// byte; a longer one breaks at spaces, and each line after the first starts under the text.
+// **A backtick code span is never broken**, and a word or span wider than the room is kept whole
+// on a line of its own. Each line of a text that holds newlines is wrapped on its own terms.
+private wrap_text(b: *StrBuilder, text: string, indent: usize)
+    val room = if text_limit > indent then text_limit - indent else 1
+    val bytes = text.bytes
     var from: usize = 0
 
     for i in 0..bytes.len
@@ -528,7 +544,7 @@ private wrap_note(b: *StrBuilder, note: string, indent: usize)
 
             wrap_line(b, bytes[from..<i], indent, room)
             from = i + 1
-end wrap_note
+end wrap_text
 
 private wrap_line(b: *StrBuilder, line: []const u8, indent: usize, room: usize)
     if columns(line) <= room then

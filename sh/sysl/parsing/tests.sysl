@@ -804,6 +804,95 @@ an_unclosed_backtick_is_an_ordinary_character()
         "without a closing backtick the words break as usual")
 end an_unclosed_backtick_is_an_ordinary_character
 
+// A headline is rendered after `error: `, seven columns in, so a line of it has sixty-nine columns
+// of room; after `warning: ` it has sixty-seven.
+private val head_tail: string = " --> t:1:1\n  |\n1 | x\n  | ^\n"
+
+private error_render(message: string) -> string = error(Span(0, 1), message).render(source_of("t", "x"))
+
+private warning_render(message: string) -> string =
+    warning(Span(0, 1), message).render(source_of("t", "x"))
+
+@test
+a_long_headline_wraps_at_a_word_under_its_text()
+    same(error_render(s"$six_words ggggggggg hhhhhhhhh iiiiiiiii"),
+        s"error: $six_words ggggggggg\n" +
+        "       hhhhhhhhh iiiiiiiii\n" +
+        head_tail,
+        "the eighth word starts the second line, under the text after `error: `")
+end a_long_headline_wraps_at_a_word_under_its_text
+
+@test
+a_headline_of_seventy_six_columns_is_unchanged_and_seventy_seven_wraps()
+    same(error_render(s"$six_words fffffffff"),
+        s"error: $six_words fffffffff\n" + head_tail,
+        "seventy-six columns fit")
+    same(error_render(s"$six_words ffffffffff"),
+        s"error: $six_words\n" +
+        "       ffffffffff\n" +
+        head_tail,
+        "seventy-seven columns wrap")
+end a_headline_of_seventy_six_columns_is_unchanged_and_seventy_seven_wraps
+
+@test
+a_headline_code_span_is_not_split()
+    same(error_render(s"$six_words `xxxx yyyyy` tail"),
+        s"error: $six_words\n" +
+        "       `xxxx yyyyy` tail\n" +
+        head_tail,
+        "the span moves down whole although its first word would have fitted")
+end a_headline_code_span_is_not_split
+
+@test
+a_headline_span_wider_than_the_room_stays_whole()
+    val span = "`xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx yyyyyyyyyyyyyyyyyyyyyyyyy`"
+
+    same(error_render(s"short $span tail"),
+        "error: short\n" +
+        s"       $span\n" +
+        "       tail\n" +
+        head_tail,
+        "a span wider than the room is on a line of its own, spaces and all")
+end a_headline_span_wider_than_the_room_stays_whole
+
+@test
+a_warning_headline_wraps_under_its_own_text()
+    same(warning_render(s"$six_words ggggggg"),
+        s"warning: $six_words ggggggg\n" + head_tail,
+        "seventy-six columns after `warning: ` fit")
+    same(warning_render(s"$six_words gggggggg"),
+        s"warning: $six_words\n" +
+        "         gggggggg\n" +
+        head_tail,
+        "seventy-seven wrap, the second line nine columns in")
+end a_warning_headline_wraps_under_its_own_text
+
+@test
+a_headline_alone_wraps_as_the_rendering_does()
+    same(error(Span(0, 1), "short").headline(), "error: short", "a short headline, with no newline after it")
+    same(error(Span(0, 1), s"$six_words gggggggggg").headline(),
+        s"error: $six_words\n       gggggggggg",
+        "a long one wraps under its text")
+    same(warning(Span(0, 1), s"$six_words gggggggg").headline(),
+        s"warning: $six_words\n         gggggggg",
+        "a warning wraps under its own text")
+    same(error(Span(0, 1), s"$six_words gggggggggg").with_note("n").headline(),
+        s"error: $six_words\n       gggggggggg",
+        "the note is no part of the headline")
+end a_headline_alone_wraps_as_the_rendering_does
+
+@test
+a_wrapped_headline_and_a_wrapped_note_together()
+    same(error(Span(0, 1), s"$six_words gggggggggg").with_note(s"$six_words ggggggggg").render(source_of("t", "x")),
+        s"error: $six_words\n" +
+        "       gggggggggg\n" +
+        head_tail +
+        "  |\n" +
+        s"  = note: $six_words\n" +
+        "          ggggggggg\n",
+        "each is wrapped under its own text")
+end a_wrapped_headline_and_a_wrapped_note_together
+
 @test
 a_caret_is_as_wide_as_its_span()
     val src = source_of("t", "let xyz = 1")
