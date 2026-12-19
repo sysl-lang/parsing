@@ -530,7 +530,8 @@ private val text_limit: usize = 76
 // with every line kept within `text_limit` columns. A line that already fits is copied byte for
 // byte; a longer one breaks at spaces, and each line after the first starts under the text.
 // **A backtick code span is never broken**, and a word or span wider than the room is kept whole
-// on a line of its own. Each line of a text that holds newlines is wrapped on its own terms.
+// on a line of its own. Each line of a text that holds newlines is wrapped on its own terms, and
+// an empty line, or one of only spaces, gets no indent: no rendered line ends in our own spaces.
 private wrap_text(b: *StrBuilder, text: string, indent: usize)
     val room = if text_limit > indent then text_limit - indent else 1
     val bytes = text.bytes
@@ -540,7 +541,15 @@ private wrap_text(b: *StrBuilder, text: string, indent: usize)
         if i == bytes.len || bytes[i] == u8('\n') then
             if from > 0 then
                 b.push("\n")
-                pad(b, indent)
+
+                // The indent is ours to add only to a line with something under it; an empty
+                // line, or one of only the writer's own spaces, is kept as written.
+                var k = from
+
+                while k < i && bytes[k] == u8(' ')
+                    k += 1
+
+                if k < i then pad(b, indent)
 
             wrap_line(b, bytes[from..<i], indent, room)
             from = i + 1

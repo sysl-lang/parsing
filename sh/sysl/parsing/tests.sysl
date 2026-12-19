@@ -882,6 +882,53 @@ a_headline_alone_wraps_as_the_rendering_does()
 end a_headline_alone_wraps_as_the_rendering_does
 
 @test
+a_blank_line_in_a_headline_has_no_indent()
+    same(error_render("a\n\nb"), "error: a\n\n       b\n" + head_tail, "the blank line is empty")
+    same(error(Span(0, 1), "a\n\nb").headline(), "error: a\n\n       b", "so is it in the headline alone")
+    same(warning_render("a\n\nb"), "warning: a\n\n         b\n" + head_tail, "and after `warning: `")
+end a_blank_line_in_a_headline_has_no_indent
+
+@test
+a_headline_ending_in_a_newline_has_no_trailing_indent()
+    same(error_render("a\n"), "error: a\n\n" + head_tail, "the empty last line is empty")
+    same(error(Span(0, 1), "a\n").headline(), "error: a\n", "and in the headline alone")
+end a_headline_ending_in_a_newline_has_no_trailing_indent
+
+@test
+a_headline_of_only_a_newline_has_no_indent()
+    same(error_render("\n"), "error: \n\n" + head_tail, "two empty lines, neither indented")
+end a_headline_of_only_a_newline_has_no_indent
+
+@test
+several_blank_lines_in_a_row_have_no_indent()
+    same(error_render("a\n\n\n\nb"), "error: a\n\n\n\n       b\n" + head_tail, "every blank line is empty")
+    same(error_render("a\n\n\n"), "error: a\n\n\n\n" + head_tail, "and trailing ones")
+end several_blank_lines_in_a_row_have_no_indent
+
+@test
+trailing_spaces_on_a_wrapping_line_leave_no_empty_continuation()
+    same(error_render(s"$six_words gggggggggg    "),
+        s"error: $six_words\n       gggggggggg\n" + head_tail,
+        "spaces past the limit start no line")
+    same(error_render(s"$six_words gggggggggg    \n\nb"),
+        s"error: $six_words\n       gggggggggg\n\n       b\n" + head_tail,
+        "and a blank line after a wrapped one is empty")
+end trailing_spaces_on_a_wrapping_line_leave_no_empty_continuation
+
+@test
+a_line_of_only_spaces_keeps_the_writers_spaces_and_no_indent()
+    same(error_render("a\n   \nb"), "error: a\n   \n       b\n" + head_tail,
+        "the writer's own three spaces stay; our indent is not added to them")
+end a_line_of_only_spaces_keeps_the_writers_spaces_and_no_indent
+
+@test
+a_blank_line_in_a_note_has_no_indent()
+    same(note_render("a\n\nb"), note_head + "  = note: a\n\n          b\n", "the blank line is empty")
+    same(note_render("a\n"), note_head + "  = note: a\n\n", "a note ending in a newline")
+    same(note_render("a\n   \nb"), note_head + "  = note: a\n   \n          b\n", "spaces kept, no indent")
+end a_blank_line_in_a_note_has_no_indent
+
+@test
 a_wrapped_headline_and_a_wrapped_note_together()
     same(error(Span(0, 1), s"$six_words gggggggggg").with_note(s"$six_words ggggggggg").render(source_of("t", "x")),
         s"error: $six_words\n" +
