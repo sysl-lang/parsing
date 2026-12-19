@@ -48,12 +48,12 @@ Name it in your project's `sysl.hocon` and `sysl build` fetches it:
 
 ```hocon
 dependencies {
-  parsing { git = "github.com/sysl-lang/parsing", version = "0.15.5" }
+  parsing { git = "github.com/sysl-lang/parsing", version = "0.15.6" }
 }
 ```
 
 The coordinate is an identity rather than a URL, so it carries no `https://`, and `version` is the
-tag `v0.15.5` here. It needs sysl 0.19.0 or newer; `sysl.hocon` says why.
+tag `v0.15.6` here. It needs sysl 0.19.0 or newer; `sysl.hocon` says why.
 
 Or build it into an artifact and compile against that, which needs no fetching:
 
