@@ -75,6 +75,9 @@ struct ByteSet
     hi_lo: u64
     hi: u64
 
+    // Whether `c` is in it. **Asked to be inlined**, since a lexer's inner loop is this and a call would
+    // cost more than the test.
+    @inline
     has(self, c: u8) -> bool
         val w = c >> 6
         val bit = 1u64 << u64(c & 63)

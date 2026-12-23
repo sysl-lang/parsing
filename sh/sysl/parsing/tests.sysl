@@ -472,6 +472,15 @@ a_set_covers_every_byte_and_not_only_the_ascii_ones()
     assert_eq(s.size(), 128)
 end a_set_covers_every_byte_and_not_only_the_ascii_ones
 
+// Each byte alone in a set is the one byte that set has, at every edge of the four words too.
+@test
+a_set_of_one_byte_has_that_byte_alone()
+    for i in 0..<256
+        val s = empty_set().with(u8(i))
+
+        for j in 0..<256
+            assert_eq(s.has(u8(j)), i == j)
+
 @test
 sets_combine()
     val letters = byte_range(u8('a'), u8('z'))
