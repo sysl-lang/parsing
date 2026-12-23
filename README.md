@@ -48,12 +48,12 @@ Name it in your project's `sysl.hocon` and `sysl build` fetches it:
 
 ```hocon
 dependencies {
-  parsing { git = "github.com/sysl-lang/parsing", version = "0.15.6" }
+  parsing { git = "github.com/sysl-lang/parsing", version = "0.15.7" }
 }
 ```
 
 The coordinate is an identity rather than a URL, so it carries no `https://`, and `version` is the
-tag `v0.15.6` here. It needs sysl 0.19.0 or newer; `sysl.hocon` says why.
+tag `v0.15.7` here. It needs sysl 0.19.0 or newer; `sysl.hocon` says why.
 
 Or build it into an artifact and compile against that, which needs no fetching:
 
@@ -339,7 +339,11 @@ names.lookup("T")                   // Some(TypeName) again
 An inner region's binding shadows an outer one and closing the region brings the outer one back.
 Declaring a name **the same region already binds** replaces its kind and answers the kind it had
 (`None` for a name new to the region), so a grammar that forbids the redeclaration reports it and
-one that allows it ignores the answer. `has`, `len`, `depth` and `clear` are `ScopedNames`'s.
+one that allows it ignores the answer. `has`, `len`, `depth` and `clear` are `ScopedNames`'s. A lookup
+costs the same however many names are in scope.
+
+**A copy of the table is a second name for it**, as a copy of a `Buf` is, so a parser that reads ahead
+and may back out opens a region for the trial and closes it, rather than keeping a copy to go back to.
 
 ## What is deliberately not here
 
