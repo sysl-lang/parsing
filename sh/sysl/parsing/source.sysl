@@ -1,6 +1,7 @@
 module sh.sysl.parsing
 
 import sysl.buf.{Buf, buf}
+import sysl.io.find_byte
 import sysl.slices.binary_search
 import sysl.text.chars_of
 
@@ -156,7 +157,8 @@ end Source
 
 // An input with its line-start table built.
 //
-// One pass over the bytes, looking for `\n` and nothing else. A `\r\n` pair ends its line at the
+// One pass over the bytes, looking for `\n` and nothing else, from each line's start to its end with
+// `find_byte`, which is the C library's search where there is one. A `\r\n` pair ends its line at the
 // `\n` like every other, and the `\r` is trimmed where a line is asked for rather than recorded
 // here -- a bare `\r` in the middle of a line is then just a byte, which is what a program that has
 // to read Windows text and Unix text through the same parser wants.
@@ -166,12 +168,14 @@ end Source
 source(name: string, bytes: []const u8) -> Source
     var starts: Buf[usize] = buf()
 
-    starts.push(0)
+    var at: usize = 0
 
-    for i in 0..<bytes.len
-        if bytes[i] == u8('\n') then starts.push(i + 1)
+    loop
+        starts.push(at)
 
-    Source(name, bytes, starts)
+        find_byte(bytes[at..<bytes.len], u8('\n')) match
+            Some(n) -> at += n + 1
+            None -> return Source(name, bytes, starts)
 end source
 
 // The same, over text that is already a `string`.

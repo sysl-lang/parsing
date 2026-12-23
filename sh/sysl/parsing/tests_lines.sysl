@@ -1,0 +1,93 @@
+module sh.sysl.parsing
+@tests
+
+import sysl.buf.{Buf, buf}
+import sysl.text.from_utf8_lossy
+
+// Where each line of an input begins.
+
+// The table of `text`, its entries one space apart.
+private starts_of(text: string) -> string = source_of("t", text).starts.join(" ")
+
+// The text of every line, between bars.
+private lines_of(text: string) -> string
+    val s = source_of("t", text)
+    var out = "|"
+
+    for n in 1..s.line_count()
+        out = out + from_utf8_lossy(s.line_text(n)) + "|"
+
+    out
+end lines_of
+
+@test
+an_input_with_no_newline_is_one_line()
+    assert_eq(starts_of(""), "0")
+    assert_eq(starts_of("a"), "0")
+    assert_eq(starts_of("a longer line, past any word the search reads at once"), "0")
+    assert_eq(lines_of("abc"), "|abc|")
+
+@test
+an_input_of_only_newlines_has_a_line_after_each()
+    assert_eq(starts_of("\n"), "0 1")
+    assert_eq(starts_of("\n\n\n"), "0 1 2 3")
+    assert_eq(starts_of("\n\n\n\n\n\n\n\n\n\n"), "0 1 2 3 4 5 6 7 8 9 10")
+    assert_eq(lines_of("\n\n"), "||||")
+
+@test
+a_newline_last_begins_an_empty_line_past_the_end()
+    assert_eq(starts_of("ab\n"), "0 3")
+    assert_eq(starts_of("ab\ncd\n"), "0 3 6")
+    assert_eq(starts_of("ab\ncd"), "0 3")
+    assert_eq(lines_of("ab\ncd\n"), "|ab|cd||")
+
+// A `\r\n` ends its line at the `\n`, and a `\r` alone ends none.
+@test
+a_carriage_return_is_the_lines_own_byte()
+    assert_eq(starts_of("ab\r\ncd\r\n"), "0 4 8")
+    assert_eq(lines_of("ab\r\ncd\r\n"), "|ab|cd||")
+    assert_eq(starts_of("\r\n\r\n"), "0 2 4")
+    assert_eq(starts_of("a\rb"), "0")
+    assert_eq(starts_of("a\r\rb\n\r"), "0 5")
+
+// The table is of the bytes given and no more: a newline past a slice's end is not in it.
+@test
+a_slice_is_searched_to_its_own_end()
+    val text = "one\ntwo\nthree\n"
+
+    assert_eq(source("t", text.bytes[0..<3]).starts.join(" "), "0")
+    assert_eq(source("t", text.bytes[4..<8]).starts.join(" "), "0 4")
+    assert_eq(source("t", text.bytes[3..<4]).starts.join(" "), "0 1")
+
+// Bytes near a newline's, and one with its low bits, are no newline.
+@test
+only_the_newline_byte_begins_a_line()
+    val b: [6]u8 = [0x09, 0x0b, 0x0a, 0x8a, 0x00, 0xff]
+
+    assert_eq(source("t", b[0..<6]).starts.join(" "), "0 3")
+
+// Lines of every length up to 70, against a walk of the bytes.
+@test
+lines_of_every_length_begin_where_a_walk_finds_them()
+    var text: Buf[u8] = buf()
+    var want: Buf[usize] = buf()
+
+    want.push(0)
+
+    for n in 0..70
+        for i in 0..<n
+            text.push(u8('x'))
+
+        text.push(u8('\n'))
+        want.push(text.len())
+
+    val s = source("t", text.view())
+
+    assert_eq(s.starts.join(" "), want.join(" "))
+    assert_eq(s.line_count(), 72)
+
+    for i in 0..text.len()
+        val loc = s.locate(i)
+
+        assert_eq(want[loc.line - 1] + loc.col - 1, i)
+end lines_of_every_length_begin_where_a_walk_finds_them
