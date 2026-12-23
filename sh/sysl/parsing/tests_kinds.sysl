@@ -404,3 +404,32 @@ a_table_whose_buffers_were_cut_back_answers_as_they_say()
     assert_eq(scope.lookup("a"), Some(1))
     assert_eq(scope.declare("a", 3), Some(1))
 end a_table_whose_buffers_were_cut_back_answers_as_they_say
+
+@test
+a_name_cut_away_with_the_buffers_is_bound_no_more()
+    var scope = scoped_kinds[int]()
+
+    scope.declare("a", 1)
+    scope.declare("b", 2)
+    scope.names.truncate(1)
+    scope.kinds.truncate(1)
+    assert_eq(scope.lookup("b"), None)
+    assert_eq(scope.lookup("a"), Some(1))
+    assert_eq(scope.declare("b", 3), None)
+end a_name_cut_away_with_the_buffers_is_bound_no_more
+
+@test
+a_region_cut_back_and_closed_at_once_leaves_what_was_outside_it()
+    var scope = scoped_kinds[int]()
+
+    scope.declare("a", 1)
+    scope.open()
+    scope.declare("a", 2)
+    scope.declare("b", 3)
+    scope.names.truncate(2)
+    scope.kinds.truncate(2)
+    scope.close()
+    assert_eq(scope.lookup("a"), Some(1))
+    assert_eq(scope.lookup("b"), None)
+    assert_eq(scope.len(), 1)
+end a_region_cut_back_and_closed_at_once_leaves_what_was_outside_it
