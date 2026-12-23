@@ -1,6 +1,7 @@
 module sh.sysl.parsing
 
 import sysl.buf.{Buf, buf}
+import sysl.container.{Map, map}
 
 // The names a parser has to know are in scope WHILE IT IS PARSING, and nothing more.
 //
@@ -107,10 +108,27 @@ scoped_names() -> ScopedNames = ScopedNames(buf(), buf())
 // presence-only operations -- `add(name)`, `open_with(names)` -- record a name with nothing beside
 // it, and a generic type has no `K` to put there. Making every entry an `Option[K]` would give
 // `lookup` a third answer, "bound with no kind", that no grammar asked for.
+//
+// **A lookup is a hash and not a walk of the names.** A C file that includes the system's headers has
+// thousands of names at file scope and asks about one at nearly every word, so walking them made the
+// parse quadratic in its declarations. `innermost` says which binding of a name is seen, and each
+// binding keeps in `shadows` the one it hid, which `close` puts back.
+//
+// **A copy is a second name for the same table**, as a copy of a `Buf` or a `Map` is: a parser that
+// copies one, reads ahead through the copy and gives the copy up has declared into the original. To
+// back out of a trial, `open` a region for it and `close` that region.
 struct ScopedKinds[K]
     names: Buf[string]
     kinds: Buf[K]
     marks: Buf[usize]
+    // The two that make a lookup quick, which are the table's own to keep: a caller neither passes nor
+    // changes them. They are not `private` only because a private field would take the constructor over
+    // the three above away from every other file.
+    //
+    // The index in `names` of the innermost binding of each name bound.
+    innermost: Map[string, usize] = map()
+    // Beside each binding, the index of the one of the same name it hides.
+    shadows: Buf[Option[usize]] = buf()
 
     // The region being entered, remembered as where its names start.
     open(*self)
@@ -128,36 +146,29 @@ struct ScopedKinds[K]
     // As with `ScopedNames.add`, nothing checks that a region is open: names declared before any
     // `open` belong to the outermost region, the file.
     declare(*self, name: string, kind: K) -> Option[K]
-        val floor = self.region_start()
-        var i = self.names.len()
+        self.keep_index()
 
-        while i > floor
-            i -= 1
+        val seen = self.innermost.get(name)
 
-            if self.names[i] == name then
+        seen match
+            Some(i) if i >= self.region_start() ->
                 val was = self.kinds[i]
 
                 self.kinds[i] = kind
                 return Some(was)
+            _ -> ()
 
+        self.bind(name, seen, self.names.len())
         self.names.push(name)
         self.kinds.push(kind)
         None
     end declare
 
-    // The kind of the innermost binding of a name, or `None` where no region binds it.
-    //
-    // **Backwards, so an inner region's binding hides an outer one's** -- the walk `ScopedNames.has`
-    // makes, and here the direction is the answer rather than a detail.
+    // The kind of the innermost binding of a name, or `None` where no region binds it: an inner
+    // region's binding hides an outer one's.
     lookup(self, name: string) -> Option[K]
-        var i = self.names.len()
-
-        loop
-            if i == 0 then return None
-
-            i -= 1
-
-            if self.names[i] == name then return Some(self.kinds[i])
+        self.keep_index()
+        self.innermost.get(name).map((i) -> self.kinds[i])
     end lookup
 
     // Whether any region binds this name, whatever its kind.
@@ -167,9 +178,20 @@ struct ScopedKinds[K]
     close(*self)
         self.marks.pop() match
             Some(mark) ->
+                self.keep_index()
+
+                // Newest first, so a name bound in several places comes back to the one below them all.
+                while self.shadows.len() > mark
+                    val name = self.names[self.shadows.len() - 1]
+
+                    self.shadows.pop().unwrap() match
+                        Some(i) -> self.innermost.put(name, i)
+                        None -> _ = self.innermost.remove(name)
+
                 self.names.truncate(mark)
                 self.kinds.truncate(mark)
             None -> ()
+    end close
 
     // How many bindings are in scope, counting a shadowed one and the one shadowing it.
     len(self) -> usize = self.names.len()
@@ -182,6 +204,27 @@ struct ScopedKinds[K]
         self.names.clear()
         self.kinds.clear()
         self.marks.clear()
+        self.innermost.clear()
+        self.shadows.clear()
+
+    // Binding `i`, of `name`, recorded as the innermost, over `seen`.
+    private bind(self, name: string, seen: Option[usize], i: usize)
+        self.shadows.push(seen)
+        self.innermost.put(name, i)
+
+    // The index made again where `names` has grown or shrunk without it. **The three buffers are
+    // public**, so a table may be made over copies of another's -- which is how one that is not shared
+    // is made -- or cut back by hand, and it answers as those buffers say. A name written over another
+    // in place is not noticed.
+    private keep_index(self)
+        if self.shadows.len() == self.names.len() then return
+
+        self.innermost.clear()
+        self.shadows.clear()
+
+        for i in 0..<self.names.len()
+            self.bind(self.names[i], self.innermost.get(self.names[i]), i)
+    end keep_index
 
     // Where the innermost open region's bindings start: the last mark, or the bottom when none is
     // open and the bindings are the file's.

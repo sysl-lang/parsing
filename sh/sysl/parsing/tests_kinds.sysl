@@ -1,6 +1,8 @@
 module sh.sysl.parsing
 @tests
 
+import sysl.buf.{Buf, buf}
+
 // What `ScopedKinds` claims, run by `sysl test .`.
 
 // The two namespaces of C that decide a parse: a typedef name and an ordinary identifier.
@@ -154,3 +156,251 @@ a_kinded_scope_left_unclosed_is_cleared_and_extra_closes_do_nothing()
     scope.close()
     assert_eq(kind_of(scope, "T"), "object")
 end a_kinded_scope_left_unclosed_is_cleared_and_extra_closes_do_nothing
+
+// -- shadowing over several regions --------------------------------------------------------------
+
+@test
+a_name_comes_back_to_the_region_that_bound_it_past_regions_that_did_not()
+    var scope = scoped_kinds[int]()
+
+    scope.declare("a", 1)
+    scope.declare("b", 2)
+    scope.open()
+    scope.open()
+    scope.declare("a", 3)
+    scope.open()
+    scope.declare("b", 4)
+    scope.declare("a", 5)
+    scope.declare("c", 6)
+
+    assert_eq(scope.lookup("a"), Some(5))
+    assert_eq(scope.lookup("b"), Some(4))
+    assert_eq(scope.lookup("c"), Some(6))
+    assert_eq(scope.len(), 6)
+
+    scope.close()
+    assert_eq(scope.lookup("a"), Some(3))
+    assert_eq(scope.lookup("b"), Some(2))
+    assert_eq(scope.lookup("c"), None)
+    assert_eq(scope.len(), 3)
+
+    scope.close()
+    assert_eq(scope.lookup("a"), Some(1))
+
+    // This region bound nothing.
+    scope.close()
+    assert_eq(scope.lookup("a"), Some(1))
+    assert_eq(scope.lookup("b"), Some(2))
+    assert_eq(scope.len(), 2)
+    assert_eq(scope.depth(), 0)
+
+    // The file's own bindings stay, whatever is closed after.
+    scope.close()
+    assert_eq(scope.lookup("a"), Some(1))
+end a_name_comes_back_to_the_region_that_bound_it_past_regions_that_did_not
+
+@test
+a_name_declared_twice_in_a_region_leaves_with_it_once()
+    var scope = scoped_kinds[int]()
+
+    scope.declare("a", 1)
+    assert_eq(scope.declare("a", 2), Some(1))
+    scope.open()
+    assert_eq(scope.declare("a", 3), None)
+    assert_eq(scope.declare("a", 4), Some(3))
+    assert_eq(scope.declare("a", 5), Some(4))
+    assert_eq(scope.len(), 2)
+    scope.close()
+    assert_eq(scope.lookup("a"), Some(2))
+    assert_eq(scope.declare("a", 6), Some(2), "it is the file's region again")
+    assert_eq(scope.len(), 1)
+end a_name_declared_twice_in_a_region_leaves_with_it_once
+
+@test
+a_region_closed_and_another_opened_starts_with_nothing_of_the_first()
+    var scope = scoped_kinds[int]()
+
+    scope.open()
+    scope.declare("x", 1)
+    scope.close()
+    scope.open()
+    assert_eq(scope.lookup("x"), None)
+    assert_eq(scope.declare("x", 2), None)
+    assert_eq(scope.lookup("x"), Some(2))
+    scope.close()
+    assert(!scope.has("x"))
+end a_region_closed_and_another_opened_starts_with_nothing_of_the_first
+
+// Every answer against the plain walk of the names, over a long run of openings, declarations and
+// closings of a few names, so that each is shadowed, replaced and brought back many times.
+@test
+a_long_run_answers_as_a_walk_of_the_names_does()
+    val words = ["a", "b", "c", "aa", "ab", "", "long_name", "d", "e", "f", "g", "h"]
+    var scope = scoped_kinds[int]()
+    var names: Buf[string] = buf()
+    var kinds: Buf[int] = buf()
+    var marks: Buf[usize] = buf()
+    var seed = 12345u32
+
+    for step in 0..<4000
+        seed = seed *% 1103515245 +% 12345
+
+        val pick = (seed >> 16) % 10
+        val word = words[usize((seed >> 8) % 12)]
+
+        if pick < 2 then
+            scope.open()
+            marks.push(names.len())
+        elif pick < 4 then
+            scope.close()
+
+            marks.pop() match
+                Some(m) ->
+                    names.truncate(m)
+                    kinds.truncate(m)
+                None -> ()
+        else
+            val floor = if marks.is_empty() then 0 else marks[marks.len() - 1]
+            var was: Option[int] = None
+
+            for i in floor..<names.len()
+                if names[i] == word then
+                    was = Some(kinds[i])
+                    kinds[i] = int(step)
+
+            if was.is_none() then
+                names.push(word)
+                kinds.push(int(step))
+
+            assert_eq(scope.declare(word, int(step)), was)
+
+        for w in words
+            var want: Option[int] = None
+
+            for i in 0..<names.len()
+                if names[i] == w then want = Some(kinds[i])
+
+            assert_eq(scope.lookup(w), want)
+
+        assert_eq(scope.len(), names.len())
+        assert_eq(scope.depth(), marks.len())
+end a_long_run_answers_as_a_walk_of_the_names_does
+
+// -- copies --------------------------------------------------------------------------------------
+
+// A copy is a second name for one table: what a parser declares while reading ahead through a copy
+// is in the original, and so are a region opened and one closed.
+@test
+a_copy_and_its_original_are_one_table()
+    var scope = scoped_kinds[int]()
+
+    scope.declare("a", 1)
+
+    var ahead = scope
+
+    ahead.declare("b", 2)
+    ahead.declare("a", 3)
+    assert_eq(scope.lookup("b"), Some(2))
+    assert_eq(scope.lookup("a"), Some(3))
+
+    ahead.open()
+    ahead.declare("a", 4)
+    assert_eq(scope.depth(), 1)
+    assert_eq(scope.lookup("a"), Some(4))
+
+    // The original goes on, and the copy sees it.
+    scope.declare("c", 5)
+    scope.close()
+    assert_eq(ahead.lookup("a"), Some(3))
+    assert_eq(ahead.lookup("c"), None)
+    assert_eq(ahead.len(), 2)
+    assert_eq(ahead.depth(), 0)
+
+    ahead.clear()
+    assert_eq(scope.lookup("a"), None)
+    assert_eq(scope.len(), 0)
+end a_copy_and_its_original_are_one_table
+
+// A trial that is backed out of: a region of its own, whatever regions it opened inside.
+@test
+a_trial_in_a_region_of_its_own_leaves_nothing()
+    var scope = scoped_kinds[int]()
+
+    scope.declare("a", 1)
+
+    var trial = scope
+
+    trial.open()
+    trial.declare("a", 2)
+    trial.declare("b", 3)
+    trial.close()
+
+    assert_eq(scope.lookup("a"), Some(1))
+    assert_eq(scope.lookup("b"), None)
+    assert_eq(scope.len(), 1)
+end a_trial_in_a_region_of_its_own_leaves_nothing
+
+// A table over copies of another's buffers is its own: it starts with the same answers, and neither
+// sees what the other does after.
+@test
+a_table_made_over_copied_buffers_goes_its_own_way()
+    var scope = scoped_kinds[int]()
+
+    scope.declare("a", 1)
+    scope.open()
+    scope.declare("a", 2)
+    scope.declare("b", 3)
+
+    var saved = ScopedKinds(scope.names.copy(), scope.kinds.copy(), scope.marks.copy())
+
+    assert_eq(saved.lookup("a"), Some(2))
+    assert_eq(saved.lookup("b"), Some(3))
+
+    scope.declare("a", 7)
+    scope.declare("c", 8)
+    assert_eq(saved.lookup("a"), Some(2))
+    assert_eq(saved.lookup("c"), None)
+
+    saved.close()
+    assert_eq(saved.lookup("a"), Some(1))
+    assert_eq(saved.lookup("b"), None)
+    assert_eq(scope.lookup("a"), Some(7))
+    assert_eq(scope.lookup("b"), Some(3))
+    scope.close()
+    assert_eq(scope.lookup("a"), Some(1))
+end a_table_made_over_copied_buffers_goes_its_own_way
+
+// Closing is what such a table is first asked, and declaring.
+@test
+a_table_made_over_copied_buffers_may_begin_with_any_call()
+    var scope = scoped_kinds[int]()
+
+    scope.declare("a", 1)
+    scope.open()
+    scope.declare("a", 2)
+
+    var closed = ScopedKinds(scope.names.copy(), scope.kinds.copy(), scope.marks.copy())
+
+    closed.close()
+    assert_eq(closed.lookup("a"), Some(1))
+
+    var declared = ScopedKinds(scope.names.copy(), scope.kinds.copy(), scope.marks.copy())
+
+    assert_eq(declared.declare("a", 3), Some(2))
+    assert_eq(declared.len(), 2)
+end a_table_made_over_copied_buffers_may_begin_with_any_call
+
+// The buffers cut back by hand, which is how a caller that kept their lengths undoes a trial.
+@test
+a_table_whose_buffers_were_cut_back_answers_as_they_say()
+    var scope = scoped_kinds[int]()
+
+    scope.declare("a", 1)
+    scope.open()
+    scope.declare("a", 2)
+    scope.names.truncate(1)
+    scope.kinds.truncate(1)
+    scope.marks.truncate(0)
+    assert_eq(scope.lookup("a"), Some(1))
+    assert_eq(scope.declare("a", 3), Some(1))
+end a_table_whose_buffers_were_cut_back_answers_as_they_say
